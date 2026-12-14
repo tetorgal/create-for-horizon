@@ -387,14 +387,6 @@ pub(crate) fn large_wheel_target(
         }),
         _ => None,
     };
-    let fits_on = |at: [i32; 3], axis: Axis| {
-        free(at)
-            && create_engine::waterwheel::plane(axis)
-                .into_iter()
-                .all(|o| free([at[0] + o[0], at[1] + o[1], at[2] + o[2]]))
-            && info(add(at, Dir::from_axis(axis, false)))
-                .is_none_or(|(b, _)| b != Block::LargeWaterWheel)
-    };
     if let Some((centre, Some(axis))) = master
         && face.axis() == axis
     {
