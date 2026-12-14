@@ -38,6 +38,10 @@ pub(super) fn register(r: &mut dyn Registrar) {
         r.block_part(states::key(block), Wheel);
     }
     r.block_part(states::key(Block::WaterWheel), Spaced);
+    let large = r.item_key("create:large_water_wheel");
+    r.item_part(large, LargeWheelItem);
+    let crusher = r.item_key("create:crushing_wheel");
+    r.item_part(crusher, CrusherItem);
     let _ = BLOCK_PARTICLE.set(r.particle_key("minecraft:block"));
     let Some(kind) = kinetics::kind() else {
         return;
@@ -336,4 +340,277 @@ pub fn flow_at(lv: &ServerLevel<'_>, at: [i32; 3]) -> [f64; 3] {
     lv.level
         .fluid_flow(&*lv.host, at)
         .map_or([0.0; 3], |v| [v.x, v.y, v.z])
+}
+
+/// `LargeWaterWheelBlockItem.place` with `LargeWaterWheelBlock.getStateForPlacement`: where a
+/// large wheel clicked on face `face` of the block at `clicked` goes, its axis
+/// (`RotatedPillarKineticBlock`'s rule), and whether the eight blocks around it in its plane are
+/// free. Refused against a face across its axis, it tries once more a block further out.
+pub(crate) fn large_wheel_target(
+    lv: &ServerLevel<'_>,
+    clicked: [i32; 3],
+    face: Dir,
+    ctx: create_engine::place::Context,
+) -> Option<([i32; 3], Axis, bool)> {
+    let facts = lv.host.block_states();
+    let free = |p: [i32; 3]| {
+        lv.block_state(p)
+            .is_some_and(|s| facts.replaceable(s) == Some(true))
+    };
+    let add = |p: [i32; 3], d: Dir| {
+        let o = d.offset();
+        [p[0] + o[0], p[1] + o[1], p[2] + o[2]]
+    };
+    let info = |p: [i32; 3]| {
+        let id = lv.block(p);
+        (id != 0)
+            .then(|| with_world(|w| w.table.get(id).map(|(b, i)| (b, *i))).flatten())
+            .flatten()
+    };
+    // In a row: a large wheel (or one of its frame blocks) clicked on a face along its axis
+    // lines the new wheel up with that wheel's centre, so their shafts meet.
+    let master = match info(clicked) {
+        Some((Block::LargeWaterWheel, i)) => Some((clicked, i.axis)),
+        Some((Block::WaterWheelStructure, i)) => i.facing.and_then(|f| {
+            let one = add(clicked, f);
+            match info(one)? {
+                (Block::LargeWaterWheel, w) => Some((one, w.axis)),
+                (Block::WaterWheelStructure, g) => {
+                    let two = add(one, g.facing?);
+                    match info(two)? {
+                        (Block::LargeWaterWheel, w) => Some((two, w.axis)),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            }
+        }),
+        _ => None,
+    };
+    if let Some((centre, Some(axis))) = master
+        && face.axis() == axis
+    {
+        // Right against it on its axis, so the shafts join: the wheel behind is the one in the
+        // row, not an overlap, so only the plane has to be free.
+        let next = add(centre, face);
+        let plane_free = free(next)
+            && create_engine::waterwheel::plane(axis)
+                .into_iter()
+                .all(|o| free([next[0] + o[0], next[1] + o[1], next[2] + o[2]]));
+        return Some((next, axis, plane_free));
+    }
+    let pos = if free(clicked) { clicked } else { add(clicked, face) };
+    if !free(pos) {
+        return None;
+    }
+    // A shaft (or cog, or wheel) beside it along the side's axis.
+    let shaft = |side: Dir| {
+        info(add(pos, side)).is_some_and(|(b, i)| {
+            matches!(
+                b,
+                Block::Shaft
+                    | Block::PoweredShaft
+                    | Block::Cogwheel
+                    | Block::LargeCogwheel
+                    | Block::WaterWheel
+                    | Block::LargeWaterWheel
+            ) && i.axis == Some(side.axis())
+        })
+    };
+    let near = create_engine::place::Nearby {
+        large_cog_above: None,
+        small_cog_clicked: None,
+        controller_below: None,
+    };
+    let (axis, _) = create_engine::place::axis(Block::LargeWaterWheel, ctx, shaft, near)?;
+    // `LargeWaterWheelBlock.getStateForPlacement`: only the plane around it must be free; a
+    // large wheel behind it makes it that wheel's extension, not an obstacle.
+    let fits = |at: [i32; 3]| {
+        create_engine::waterwheel::plane(axis)
+            .into_iter()
+            .all(|o| free([at[0] + o[0], at[1] + o[1], at[2] + o[2]]))
+    };
+    crate::create_log!("[create] large wheel: clicked {clicked:?} face {face:?} pos {pos:?} axis {axis:?} fits {}", fits(pos));
+    if fits(pos) {
+        return Some((pos, axis, true));
+    }
+    let further = add(pos, face);
+    if face.axis() != axis && free(further) && fits(further) {
+        return Some((further, axis, true));
+    }
+    Some((pos, axis, false))
+}
+
+/// The large wheel item refused before it places (`LargeWaterWheelBlockItem.place` answering
+/// FAIL with its message), so the stack never leaves the hand.
+pub(crate) struct LargeWheelItem;
+
+#[mod_api::horizon_part]
+impl mod_api::ItemPart for LargeWheelItem {
+    fn on_item_use_first(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut mod_api::OnItemUseFirstEvent<'_>,
+    ) -> Option<InteractionResult> {
+        let click = event.click;
+        crate::create_log!("[create] large wheel item use first: {:?} {:?}", click.pos, click.hit.face);
+        let player = host.players().acting_player()?;
+        let dimension = click.dimension.key().id().to_owned();
+        let mut lv = ServerLevel::new(host, &dimension)?;
+        let face = Dir::from_offset(click.hit.face)?;
+        let [yaw, pitch] = player.entity().rotation(&*lv.host)?;
+        let ctx = create_engine::place::Context {
+            yaw,
+            pitch,
+            sneaking: crate::glue::items::sneaking(&*lv.host, player),
+            clicked_face: face,
+        };
+        let (at, axis, fits) = large_wheel_target(&lv, click.pos, face, ctx)?;
+        crate::create_log!("[create] large wheel item: {at:?} {axis:?} fits {fits}");
+        if fits {
+            // Placed where the ghost shows (a row's spot is not the clicked face's).
+            if !place_large_wheel(&mut lv, at, axis) {
+                return None;
+            }
+            if !crate::glue::items::creative(&*lv.host, player)
+                && let Some(living) = lv.host.living(player.entity())
+            {
+                let _ = living.set_hand_item(lv.host, click.hand, event.stack.clone().shrink(1));
+            }
+            let _ = living_swing(&mut lv, player, click.hand);
+            return Some(InteractionResult::Success);
+        }
+        let line = mod_api::Text::translate("create.large_water_wheel.not_enough_space", Vec::new());
+        let _ = player.action_bar(&mut *lv.host, line);
+        // The client may have shown the stack used up: write it back at once.
+        if let Some(living) = lv.host.living(player.entity()) {
+            let _ = living.set_hand_item(lv.host, click.hand, Some(event.stack.clone()));
+        }
+        Some(InteractionResult::Fail)
+    }
+}
+
+/// A crushing wheel clicked on the side of another, across its axis: the pair's spot two blocks
+/// out, leaving the one-block gap the wheels crush through (`CrushingWheelBlock`'s controller
+/// between them), on the same axis; whether both blocks are free.
+pub(crate) fn crusher_target(
+    lv: &ServerLevel<'_>,
+    clicked: [i32; 3],
+    face: Dir,
+) -> Option<([i32; 3], Axis, bool)> {
+    let id = lv.block(clicked);
+    let (block, info) = (id != 0)
+        .then(|| with_world(|w| w.table.get(id).map(|(b, i)| (b, *i))).flatten())
+        .flatten()?;
+    let axis = info.axis?;
+    if block != Block::CrushingWheel || face.axis() == axis {
+        return None;
+    }
+    let facts = lv.host.block_states();
+    let free = |p: [i32; 3]| {
+        lv.block_state(p)
+            .is_some_and(|s| facts.replaceable(s) == Some(true))
+    };
+    let o = face.offset();
+    let gap = [clicked[0] + o[0], clicked[1] + o[1], clicked[2] + o[2]];
+    let at = [gap[0] + o[0], gap[1] + o[1], gap[2] + o[2]];
+    Some((at, axis, free(gap) && free(at)))
+}
+
+/// The crushing wheel's pairing helper: placed at `crusher_target` when it fits (not sneaking,
+/// as Create's helpers), else the item's own placement.
+pub(crate) struct CrusherItem;
+
+#[mod_api::horizon_part]
+impl mod_api::ItemPart for CrusherItem {
+    fn on_item_use_first(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut mod_api::OnItemUseFirstEvent<'_>,
+    ) -> Option<InteractionResult> {
+        let click = event.click;
+        let player = host.players().acting_player()?;
+        if items::sneaking(&*host, player) || player.may_build(&*host) != Some(true) {
+            return None;
+        }
+        let dimension = click.dimension.key().id().to_owned();
+        let mut lv = ServerLevel::new(host, &dimension)?;
+        let face = Dir::from_offset(click.hit.face)?;
+        let (at, axis, fits) = crusher_target(&lv, click.pos, face)?;
+        if !fits {
+            return None;
+        }
+        let name = match axis {
+            Axis::X => "x",
+            Axis::Y => "y",
+            Axis::Z => "z",
+        };
+        let facts = lv.host.block_states();
+        let state = lv
+            .host
+            .block_state_default(states::key(Block::CrushingWheel))?
+            .with(&facts, "axis", name)
+            .ok()?;
+        lv.set_state(at, state, super::super::server::update_all());
+        lv.place_sound(at);
+        if !items::creative(&*lv.host, player)
+            && let Some(living) = lv.host.living(player.entity())
+        {
+            let _ = living.set_hand_item(lv.host, click.hand, event.stack.clone().shrink(1));
+        }
+        Some(InteractionResult::Success)
+    }
+}
+
+fn living_swing(lv: &mut ServerLevel<'_>, player: mod_api::PlayerRef, hand: mod_api::Hand) -> Option<()> {
+    let living = lv.host.living(player.entity())?;
+    living.swing(lv.host, hand, true);
+    Some(())
+}
+
+/// A large wheel's state at `at`: its axis, and `extension` when a large wheel is right behind
+/// it (`LargeWaterWheelBlock.getStateForPlacement`).
+fn large_wheel_state(lv: &ServerLevel<'_>, at: [i32; 3], axis: Axis) -> Option<BlockState> {
+    let behind = add(at, Dir::from_axis(axis, false).offset());
+    let id = lv.block(behind);
+    let ext = (id != 0)
+        && with_world(|w| w.table.get(id).map(|(b, _)| b == Block::LargeWaterWheel))
+            .flatten()
+            .unwrap_or(false);
+    let facts = lv.host.block_states();
+    lv.host
+        .block_state_default(states::key(Block::LargeWaterWheel))?
+        .with(&facts, "axis", axis_name(axis))
+        .ok()?
+        .with(&facts, "extension", if ext { "true" } else { "false" })
+        .ok()
+}
+
+/// Places a large wheel at `at`, and makes the one in front of it (if any) its extension.
+fn place_large_wheel(lv: &mut ServerLevel<'_>, at: [i32; 3], axis: Axis) -> bool {
+    let Some(state) = large_wheel_state(lv, at, axis) else {
+        return false;
+    };
+    if !lv.set_state(at, state, super::super::server::update_all()) {
+        return false;
+    }
+    lv.place_sound(at);
+    let ahead = add(at, Dir::from_axis(axis, true).offset());
+    let id = lv.block(ahead);
+    let is_wheel = (id != 0)
+        && with_world(|w| w.table.get(id).map(|(b, i)| b == Block::LargeWaterWheel && i.axis == Some(axis)))
+            .flatten()
+            .unwrap_or(false);
+    if is_wheel && let Some(s) = large_wheel_state(lv, ahead, axis) {
+        lv.set_state(ahead, s, super::super::server::update_all());
+    }
+    true
+}
+
+fn axis_name(a: Axis) -> &'static str {
+    match a {
+        Axis::X => "x",
+        Axis::Y => "y",
+        Axis::Z => "z",
+    }
 }

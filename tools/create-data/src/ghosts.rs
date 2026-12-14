@@ -33,6 +33,8 @@ fn ghosted(name: &str) -> bool {
             | "white_sail"
             | "sail_frame"
             | "display_board"
+            | "large_water_wheel"
+            | "crushing_wheel"
     ) || name.ends_with("_ladder")
         || name.ends_with("_table_cloth")
 }
@@ -232,6 +234,9 @@ struct Quad {
 /// (`tesselateBlock` with no culling draws every face).
 fn bake(files: &BTreeMap<String, Vec<u8>>, id: &str, x: f64, y: f64) -> Option<Vec<Quad>> {
     let (elements, textures) = resolve(files, &full_id(id))?;
+    if let Some(quads) = bake_obj(files, id, &textures, x, y) {
+        return Some(quads);
+    }
     let mut out = Vec::new();
     for e in &elements {
         let (Some(f), Some(t)) = (vec3(e.get("from")), vec3(e.get("to"))) else {
@@ -304,6 +309,106 @@ fn bake(files: &BTreeMap<String, Vec<u8>>, id: &str, x: f64, y: f64) -> Option<V
                 corners,
                 uv: [0, 1, 2, 3].map(|k| uv_corner(k).map(|v| v / 16.0)),
             });
+        }
+    }
+    Some(out)
+}
+
+/// A `neoforge:obj` model (the large water wheel's): its OBJ's faces, in blocks, each a quad (a
+/// triangle repeats its last corner, a larger polygon is fanned), UVs flipped with `flip_v`, the
+/// sprite its material's `map_Kd` reference followed through the model's textures, turned by
+/// the block state's `x` and `y` as `bake` turns elements.
+fn bake_obj(
+    files: &BTreeMap<String, Vec<u8>>,
+    id: &str,
+    textures: &Map<String, Value>,
+    x: f64,
+    y: f64,
+) -> Option<Vec<Quad>> {
+    let doc: Value = serde_json::from_slice(files.get(&model_path(&full_id(id)))?).ok()?;
+    if doc.get("loader").and_then(Value::as_str) != Some("neoforge:obj") {
+        return None;
+    }
+    let flip = doc.get("flip_v").and_then(Value::as_bool) == Some(true);
+    let obj_id = doc.get("model")?.as_str()?;
+    let (ns, path) = obj_id.split_once(':').unwrap_or(("minecraft", obj_id));
+    let obj_path = format!("assets/{ns}/{path}");
+    let text = std::str::from_utf8(files.get(&obj_path)?).ok()?;
+    // The material library beside it: material name → `map_Kd` reference.
+    let mut materials = BTreeMap::new();
+    for line in text.lines() {
+        if let Some(lib) = line.strip_prefix("mtllib ") {
+            let dir = obj_path.rsplit_once('/').map_or("", |(d, _)| d);
+            let mtl = files.get(&format!("{dir}/{}", lib.trim()))?;
+            let mut current = String::new();
+            for l in std::str::from_utf8(mtl).ok()?.lines() {
+                if let Some(n) = l.strip_prefix("newmtl ") {
+                    current = n.trim().to_owned();
+                } else if let Some(m) = l.strip_prefix("map_Kd ") {
+                    materials.insert(current.clone(), m.trim().to_owned());
+                }
+            }
+        }
+    }
+    let mut v: Vec<[f64; 3]> = Vec::new();
+    let mut vt: Vec<[f64; 2]> = Vec::new();
+    let mut sprite = None;
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let mut it = line.split_whitespace();
+        match it.next() {
+            Some("v") => {
+                let n: Vec<f64> = it.filter_map(|t| t.parse().ok()).collect();
+                v.push([*n.first()?, *n.get(1)?, *n.get(2)?]);
+            }
+            Some("vt") => {
+                let n: Vec<f64> = it.filter_map(|t| t.parse().ok()).collect();
+                let (u, w) = (*n.first()?, *n.get(1)?);
+                vt.push([u, if flip { 1.0 - w } else { w }]);
+            }
+            Some("usemtl") => {
+                sprite = it
+                    .next()
+                    .and_then(|m| materials.get(m))
+                    .and_then(|r| texture(textures, r));
+            }
+            Some("f") => {
+                let Some(sprite) = sprite.clone() else {
+                    continue;
+                };
+                let corners: Vec<([f64; 3], [f64; 2])> = it
+                    .filter_map(|c| {
+                        let mut ix = c.split('/');
+                        let p = ix.next()?.parse::<usize>().ok()?;
+                        let t = ix.next().and_then(|t| t.parse::<usize>().ok());
+                        let pos = *v.get(p.checked_sub(1)?)?;
+                        let uv = t.and_then(|t| vt.get(t.checked_sub(1)?).copied());
+                        Some((pos, uv.unwrap_or([0.0, 0.0])))
+                    })
+                    .collect();
+                if corners.len() < 3 {
+                    continue;
+                }
+                let turn = |p: [f64; 3]| {
+                    let mut p = p.map(|c| c * 16.0);
+                    p = rotate(p, 0, -x, [8.0; 3], 1.0);
+                    p = rotate(p, 1, -y, [8.0; 3], 1.0);
+                    p.map(|c| c / 16.0)
+                };
+                // Fanned from the first corner, two corners at a time.
+                let mut k = 1;
+                while k + 1 < corners.len() {
+                    let last = if k + 2 < corners.len() { k + 2 } else { k + 1 };
+                    let pick = [0, k, k + 1, last].map(|i| corners[i]);
+                    out.push(Quad {
+                        sprite: sprite.clone(),
+                        corners: pick.map(|c| turn(c.0)),
+                        uv: pick.map(|c| c.1),
+                    });
+                    k += 2;
+                }
+            }
+            _ => {}
         }
     }
     Some(out)
@@ -575,5 +680,29 @@ mod tests {
         // One sprite, one block, one part, one quad of 2 + 80 bytes.
         let len = 4 + 2 + (2 + 14) + 2 + (2 + 12) + 1 + 2 + (2 + 6) + 4 + 82;
         assert_eq!(bin.len(), len);
+    }
+
+    #[test]
+    fn obj_face_bakes_to_one_quad() {
+        let mut f = BTreeMap::new();
+        f.insert(
+            "assets/create/models/block/w/block.json".to_owned(),
+            serde_json::to_vec(&json!({"loader": "neoforge:obj", "flip_v": true,
+                "model": "create:models/block/w/w.obj", "textures": {"planks": "block/oak_planks"}}))
+            .unwrap(),
+        );
+        f.insert(
+            "assets/create/models/block/w/w.mtl".to_owned(),
+            b"newmtl plank\nmap_Kd #planks\n".to_vec(),
+        );
+        f.insert(
+            "assets/create/models/block/w/w.obj".to_owned(),
+            b"mtllib w.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nusemtl plank\nf 1/1 2/2 3/3 4/4\n".to_vec(),
+        );
+        let q = bake(&f, "create:block/w/block", 0.0, 0.0).unwrap();
+        assert_eq!(q.len(), 1);
+        assert_eq!(q[0].sprite, "minecraft:block/oak_planks");
+        assert_eq!(q[0].corners[2], [1.0, 1.0, 0.0]);
+        assert_eq!(q[0].uv[0], [0.0, 1.0]);
     }
 }

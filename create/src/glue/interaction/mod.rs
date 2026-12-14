@@ -29,7 +29,7 @@ pub(crate) mod values;
 use super::subsystem::Subsystem;
 use crate::glue::subsystem::CommandCall;
 use mod_api::{
-    ClientHost, Flow, HostSide, MouseScrollingEvent, PlayerRef, Registrar, RegistrationContext,
+    ClientHost, Flow, HostSide, InteractionResult, MouseScrollingEvent, PlayerRef, Registrar, RegistrationContext,
     RenderGuiPostEvent, RightClickBlockEvent, ServerHost,
 };
 use values::VALUE;
@@ -79,7 +79,15 @@ impl Subsystem for Interaction {
                 }
                 item_use_overrides::right_click(host, event)
             }
-            HostSide::Client(host) => board::right_click(host, event),
+            HostSide::Client(host) => {
+                let held = event.click.stack.map(|s| crate::glue::names::Named::name(s.item(), &*host));
+                if placement::refuses_wheel(held.as_deref()) {
+                    super::net::send_to_server(host, placement::WHEEL_REFUSED, &[]);
+                    *event.cancellation_result = InteractionResult::Fail;
+                    return Flow::Cancel;
+                }
+                board::right_click(host, event)
+            }
         }
     }
 
@@ -92,6 +100,13 @@ impl Subsystem for Interaction {
     ) -> bool {
         match channel {
             values::VALUE_SETTINGS => values::value_settings_from_client(host, player, data),
+            placement::WHEEL_REFUSED => {
+                let line = mod_api::Text::translate(
+                    "create.large_water_wheel.not_enough_space",
+                    Vec::new(),
+                );
+                let _ = player.action_bar(host, line);
+            }
             _ => return false,
         }
         true

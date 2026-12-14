@@ -38,11 +38,13 @@ fn helped(id: &str) -> bool {
             | "create:sail_frame"
             | "create:display_board"
             | "create:mechanical_press"
+            | "create:large_water_wheel"
+            | "create:crushing_wheel"
     ) || (id.starts_with("create:") && (id.ends_with("_table_cloth") || id.ends_with("_ladder")))
 }
 
-/// A target and its ghost's block state.
-type Sent = ([i32; 3], String);
+/// A target, its ghost's block state, and whether it fits (a red ghost when not).
+type Sent = ([i32; 3], String, bool);
 
 thread_local! {
     /// The target and ghost last sent to each player.
@@ -72,6 +74,14 @@ fn target(host: &mut dyn ServerHost, player: PlayerRef) -> Option<Sent> {
     if stacks.is_empty() {
         return None;
     }
+    // The large water wheel's preview (`LargeWaterWheelBlockItem`): shown sneaking or not, red
+    // where its plane is not clear.
+    if let Some(wheel) = stacks
+        .iter()
+        .find(|s| s.item().name(&*host) == "create:large_water_wheel")
+    {
+        return wheel_target(host, player, wheel.item());
+    }
     // `if (mc.player.isShiftKeyDown()) return`; the press's helper is the other way round: it
     // only places while sneaking, so its ghost shows only then.
     let press = stacks.iter().any(|s| s.item().name(&*host) == "create:mechanical_press");
@@ -93,12 +103,73 @@ fn target(host: &mut dyn ServerHost, player: PlayerRef) -> Option<Sent> {
     stacks.iter().find_map(|s| {
         let item = s.item();
         let id = item.name(&*lv.host);
+        if id == "create:crushing_wheel" {
+            let face = create_engine::kinetics::Dir::from_offset(face_offset(hit.face))?;
+            let (at, axis, fits) =
+                super::super::sources::waterwheels::crusher_target(&lv, pos, face)?;
+            let props = [("axis", axis_str(axis).to_owned())];
+            return Some((at, ghost_state(&*lv.host, item, &props).unwrap_or_default(), fits));
+        }
         let (at, props) = super::super::transmission::helper_target(&lv, pos, point, &id)
             .or_else(|| super::super::copycat::helper_target(&lv, pos, point, &id))
             .or_else(|| super::super::display::helper_target(&lv, pos, point, &id))
             .or_else(|| super::super::decor::helper_target(&lv, player, pos, point, item))?;
-        Some((at, ghost_state(&*lv.host, item, &props).unwrap_or_default()))
+        Some((at, ghost_state(&*lv.host, item, &props).unwrap_or_default(), true))
     })
+}
+
+/// The large wheel's target from the block `player` looks at.
+fn wheel_target(host: &mut dyn ServerHost, player: PlayerRef, item: ItemKey) -> Option<Sent> {
+    if player.may_build(&*host) != Some(true) {
+        return None;
+    }
+    let living = host.living(player.entity())?;
+    let reach = living
+        .attribute_value(&*host, "minecraft:block_interaction_range")
+        .unwrap_or(4.5);
+    let hit = player.entity().pick(&*host, reach)?;
+    if hit.miss {
+        return None;
+    }
+    let [yaw, pitch] = player.entity().rotation(&*host)?;
+    let sneaking = super::super::items::sneaking(&*host, player);
+    let dimension = player.dimension(&*host)?.to_string();
+    let lv = ServerLevel::new(host, &dimension)?;
+    use create_engine::kinetics::Dir;
+    let face = match hit.face {
+        mod_api::BlockFace::Down => Dir::Down,
+        mod_api::BlockFace::Up => Dir::Up,
+        mod_api::BlockFace::North => Dir::North,
+        mod_api::BlockFace::South => Dir::South,
+        mod_api::BlockFace::West => Dir::West,
+        _ => Dir::East,
+    };
+    let ctx = create_engine::place::Context { yaw, pitch, sneaking, clicked_face: face };
+    let (at, axis, fits) =
+        super::super::sources::waterwheels::large_wheel_target(&lv, hit.block, face, ctx)?;
+    let ghost =
+        ghost_state(&*lv.host, item, &[("axis", axis_str(axis).to_owned())]).unwrap_or_default();
+    Some((at, ghost, fits))
+}
+
+fn axis_str(axis: create_engine::kinetics::Axis) -> &'static str {
+    match axis {
+        create_engine::kinetics::Axis::X => "x",
+        create_engine::kinetics::Axis::Y => "y",
+        create_engine::kinetics::Axis::Z => "z",
+    }
+}
+
+/// A clicked face as its offset.
+fn face_offset(face: mod_api::BlockFace) -> [i32; 3] {
+    match face {
+        mod_api::BlockFace::Down => [0, -1, 0],
+        mod_api::BlockFace::Up => [0, 1, 0],
+        mod_api::BlockFace::North => [0, 0, -1],
+        mod_api::BlockFace::South => [0, 0, 1],
+        mod_api::BlockFace::West => [-1, 0, 0],
+        _ => [1, 0, 0],
+    }
 }
 
 /// Each player's tick: their target, sent when it changed.
@@ -110,10 +181,11 @@ pub(super) fn player_tick(host: &mut dyn ServerHost, player: PlayerRef) {
     }
     SENT.with_borrow_mut(|s| s.insert(key, now.clone()));
     let mut out = vec![u8::from(now.is_some())];
-    if let Some((at, ghost)) = now {
+    if let Some((at, ghost, fits)) = now {
         for v in at {
             out.extend_from_slice(&v.to_le_bytes());
         }
+        out.push(u8::from(fits));
         out.extend_from_slice(ghost.as_bytes());
     }
     net::send_to_player(host, player, CHANNEL, &out);
@@ -135,6 +207,21 @@ thread_local! {
     static ANGLE: Cell<(f32, f32)> = const { Cell::new((0.0, 0.0)) };
     /// The ghost's block state at the target.
     static GHOST: RefCell<String> = const { RefCell::new(String::new()) };
+    /// Whether the target fits: false draws the ghost red.
+    static FITS: Cell<bool> = const { Cell::new(true) };
+}
+
+/// The client's word that it refused a large wheel's click: the server shows the reason.
+pub(super) const WHEEL_REFUSED: &str = "create:large_wheel_refused";
+
+/// Whether the client refuses this click outright: a large wheel held over a ghost that doesn't
+/// fit. Refusing here keeps the client from predicting the placement and showing the stack used
+/// up until the server's resync (the server refuses it too, `LargeWheelItem`).
+pub(super) fn refuses_wheel(held: Option<&str>) -> bool {
+    held == Some("create:large_water_wheel")
+        && TARGET.get().is_some()
+        && !FITS.get()
+        && GHOST.with_borrow(|g| g.starts_with("create:large_water_wheel"))
 }
 
 pub(super) fn reset() {
@@ -158,8 +245,9 @@ pub(super) fn from_server(data: &[u8]) {
     if target.is_some() {
         LAST.set(target);
     }
+    FITS.set(data.get(13).is_none_or(|b| *b != 0));
     let ghost = data
-        .get(13..)
+        .get(14..)
         .map(String::from_utf8_lossy)
         .unwrap_or_default();
     GHOST.with_borrow_mut(|g| *g = ghost.into_owned());
@@ -267,7 +355,8 @@ pub(super) fn draw_ghost(host: &dyn ClientHost, event: &mut mod_api::RenderLevel
     let progress = (ANIMATION.get() as f32 / 10.0).min(1.0);
     GHOST.with_borrow(|g| {
         if !g.is_empty() {
-            super::ghost::draw(host, event, g, target, progress);
+            let tint = if FITS.get() { 0x00FF_FFFF } else { 0x00FF_5555 };
+            super::ghost::draw(host, event, g, target, progress, tint);
         }
     });
 }
