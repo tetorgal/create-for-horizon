@@ -398,14 +398,14 @@ pub(crate) fn large_wheel_target(
     if let Some((centre, Some(axis))) = master
         && face.axis() == axis
     {
+        // Right against it on its axis, so the shafts join: the wheel behind is the one in the
+        // row, not an overlap, so only the plane has to be free.
         let next = add(centre, face);
-        let after = add(next, face);
-        for at in [next, after] {
-            if fits_on(at, axis) {
-                return Some((at, axis, true));
-            }
-        }
-        return Some((next, axis, false));
+        let plane_free = free(next)
+            && create_engine::waterwheel::plane(axis)
+                .into_iter()
+                .all(|o| free([next[0] + o[0], next[1] + o[1], next[2] + o[2]]));
+        return Some((next, axis, plane_free));
     }
     let pos = if free(clicked) { clicked } else { add(clicked, face) };
     if !free(pos) {
