@@ -21,6 +21,7 @@ mod ghost;
 mod ghost_models;
 mod hud;
 mod item_use_overrides;
+mod crumbling;
 mod placement;
 /// The value channels and the value box rules, for the subsystems whose blocks have one.
 pub(crate) mod value_text;
@@ -43,6 +44,7 @@ pub(crate) type HelperTarget = ([i32; 3], Vec<(&'static str, String)>);
 /// The placement ghosts' world pipelines, one a sprite (`ghost.rs`).
 pub(crate) fn register_pipelines(event: &mut mod_api::RegisterRenderPipelinesEvent<'_>) {
     ghost::register(event);
+    crumbling::register(event);
 }
 
 impl Subsystem for Interaction {
@@ -148,7 +150,10 @@ impl Subsystem for Interaction {
     }
 
     fn mouse_scrolling(&self, host: &mut dyn ClientHost, event: &mut MouseScrollingEvent) -> Flow {
-        board::wheel(host, event.accumulated[1])
+        if board::wheel(host, event.accumulated[1]) == Flow::Cancel {
+            return Flow::Cancel;
+        }
+        shift_wheel(host, event.accumulated)
     }
 
     /// The board when one is open, else the value tip and the goggles' tooltip.
@@ -170,6 +175,7 @@ impl Subsystem for Interaction {
     ) {
         hud::value_box_outline(host, event);
         placement::draw_ghost(host, event);
+        crumbling::draw(host, event);
     }
 
     fn register_commands(&self, _host: &mut dyn ServerHost, commands: &mut Vec<mod_api::Command>) {
@@ -208,4 +214,30 @@ pub(crate) fn large_wheel_refused(
         create_engine::kinetics::Axis::Z => 2,
     });
     super::net::send_to_player(host, player, placement::WHEEL_OUTLINE, &out);
+}
+
+/// macOS turns a mouse wheel's turn into a sideways scroll while Shift is held, and the game reads
+/// that the other way round: sneaking, the hotbar turned backwards. Such a scroll (sideways only,
+/// Shift down) steps the hotbar as the same turn of the wheel would without Shift. Not Create's:
+/// an addition for this port on macOS.
+fn shift_wheel(host: &mut dyn ClientHost, steps: [i32; 2]) -> Flow {
+    if std::env::consts::OS != "macos" || steps[1] != 0 || steps[0] == 0 {
+        return Flow::Continue;
+    }
+    if !board::mapping_down(&*host, "key.sneak") {
+        return Flow::Continue;
+    }
+    let Some(slot) = host
+        .local_player()
+        .and_then(|p| p.selected_slot(&*host))
+    else {
+        return Flow::Continue;
+    };
+    // A turn up (positive) selects the slot before, as `Inventory.swapPaint` does.
+    let slot = (slot as i32 - steps[0]).rem_euclid(9) as u8;
+    if host.select_hotbar_slot(slot).is_ok() {
+        Flow::Cancel
+    } else {
+        Flow::Continue
+    }
 }

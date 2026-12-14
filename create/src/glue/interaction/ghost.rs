@@ -24,7 +24,7 @@ use std::sync::OnceLock;
 const COPYCAT_BASE: &str = "create:block/copycat_base";
 
 /// A quad to draw: its sprite's index in `sprites()`, its corners in a block's units and UVs.
-type GhostQuad = (usize, [[f32; 3]; 4], [[f32; 2]; 4]);
+pub(super) type GhostQuad = (usize, [[f32; 3]; 4], [[f32; 2]; 4]);
 
 struct Quad {
     sprite: u16,
@@ -189,7 +189,7 @@ fn matches(when: &[Vec<(String, Vec<String>)>], props: &[(&str, &str)]) -> bool 
 
 /// The quads of block state `state` (`create:cogwheel[axis=x]`), in a block's units, each with
 /// its sprite's index in `sprites()`.
-fn quads(host: &dyn ClientHost, state: &str) -> Vec<GhostQuad> {
+pub(super) fn quads(host: &dyn ClientHost, state: &str) -> Vec<GhostQuad> {
     let (id, props) = states::split(state);
     let mut out = Vec::new();
     if let Some(shape) = copycat_shape(id, &props) {

@@ -479,7 +479,7 @@ fn aimed_value_box(host: &dyn ClientHost) -> Option<[i32; 3]> {
 }
 
 /// Whether the vanilla mapping `name` is held.
-fn mapping_down(host: &dyn ClientHost, name: &str) -> bool {
+pub(super) fn mapping_down(host: &dyn ClientHost, name: &str) -> bool {
     crate::glue::keys::down(host, name)
 }
 
