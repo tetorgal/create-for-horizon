@@ -266,11 +266,12 @@ pub(super) fn draw(
     state: &str,
     pos: [i32; 3],
     progress: f32,
+    tint: u32,
 ) {
     let alpha = breathing_alpha() * 0.75 * progress;
     // `ColoringVertexConsumer(1, 1, 1, alpha)` over the model's vertex colours, which are white:
     // the virtual level's shade is 1 and its light full.
-    let color = (((alpha.clamp(0.0, 1.0) * 255.0) as u32) << 24) | 0x00FF_FFFF;
+    let color = (((alpha.clamp(0.0, 1.0) * 255.0) as u32) << 24) | (tint & 0x00FF_FFFF);
     let mut by_sprite: HashMap<usize, Vec<PipelineQuad>> = HashMap::new();
     let at = |p: [f32; 3]| {
         // `translate(.5)`, `scale(.85)`, `translate(-.5)` in the block at `pos`.

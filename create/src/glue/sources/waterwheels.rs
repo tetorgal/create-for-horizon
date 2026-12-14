@@ -38,6 +38,8 @@ pub(super) fn register(r: &mut dyn Registrar) {
         r.block_part(states::key(block), Wheel);
     }
     r.block_part(states::key(Block::WaterWheel), Spaced);
+    let large = r.item_key("create:large_water_wheel");
+    r.item_part(large, LargeWheelItem);
     let _ = BLOCK_PARTICLE.set(r.particle_key("minecraft:block"));
     let Some(kind) = kinetics::kind() else {
         return;
@@ -336,4 +338,107 @@ pub fn flow_at(lv: &ServerLevel<'_>, at: [i32; 3]) -> [f64; 3] {
     lv.level
         .fluid_flow(&*lv.host, at)
         .map_or([0.0; 3], |v| [v.x, v.y, v.z])
+}
+
+/// `LargeWaterWheelBlockItem.place` with `LargeWaterWheelBlock.getStateForPlacement`: where a
+/// large wheel clicked on face `face` of the block at `clicked` goes, its axis
+/// (`RotatedPillarKineticBlock`'s rule), and whether the eight blocks around it in its plane are
+/// free. Refused against a face across its axis, it tries once more a block further out.
+pub(crate) fn large_wheel_target(
+    lv: &ServerLevel<'_>,
+    clicked: [i32; 3],
+    face: Dir,
+    ctx: create_engine::place::Context,
+) -> Option<([i32; 3], Axis, bool)> {
+    let facts = lv.host.block_states();
+    let free = |p: [i32; 3]| {
+        lv.block_state(p)
+            .is_some_and(|s| facts.replaceable(s) == Some(true))
+    };
+    let add = |p: [i32; 3], d: Dir| {
+        let o = d.offset();
+        [p[0] + o[0], p[1] + o[1], p[2] + o[2]]
+    };
+    let pos = if free(clicked) { clicked } else { add(clicked, face) };
+    if !free(pos) {
+        return None;
+    }
+    let info = |p: [i32; 3]| {
+        let id = lv.block(p);
+        (id != 0)
+            .then(|| with_world(|w| w.table.get(id).map(|(b, i)| (b, *i))).flatten())
+            .flatten()
+    };
+    // A shaft (or cog, or wheel) beside it along the side's axis.
+    let shaft = |side: Dir| {
+        info(add(pos, side)).is_some_and(|(b, i)| {
+            matches!(
+                b,
+                Block::Shaft
+                    | Block::PoweredShaft
+                    | Block::Cogwheel
+                    | Block::LargeCogwheel
+                    | Block::WaterWheel
+                    | Block::LargeWaterWheel
+            ) && i.axis == Some(side.axis())
+        })
+    };
+    let near = create_engine::place::Nearby {
+        large_cog_above: None,
+        small_cog_clicked: None,
+        controller_below: None,
+    };
+    let (axis, _) = create_engine::place::axis(Block::LargeWaterWheel, ctx, shaft, near)?;
+    let fits = |at: [i32; 3]| {
+        let behind = add(at, Dir::from_axis(axis, false));
+        create_engine::waterwheel::plane(axis)
+            .into_iter()
+            .all(|o| free([at[0] + o[0], at[1] + o[1], at[2] + o[2]]))
+            && info(behind).is_none_or(|(b, _)| b != Block::LargeWaterWheel)
+    };
+    if fits(pos) {
+        return Some((pos, axis, true));
+    }
+    let further = add(pos, face);
+    if face.axis() != axis && free(further) && fits(further) {
+        return Some((further, axis, true));
+    }
+    Some((pos, axis, false))
+}
+
+/// The large wheel item refused before it places (`LargeWaterWheelBlockItem.place` answering
+/// FAIL with its message), so the stack never leaves the hand.
+pub(crate) struct LargeWheelItem;
+
+#[mod_api::horizon_part]
+impl mod_api::ItemPart for LargeWheelItem {
+    fn on_item_use_first(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut mod_api::OnItemUseFirstEvent<'_>,
+    ) -> Option<InteractionResult> {
+        let click = event.click;
+        let player = host.players().acting_player()?;
+        let dimension = click.dimension.key().id().to_owned();
+        let lv = ServerLevel::new(host, &dimension)?;
+        let face = Dir::from_offset(click.hit.face)?;
+        let [yaw, pitch] = player.entity().rotation(&*lv.host)?;
+        let ctx = create_engine::place::Context {
+            yaw,
+            pitch,
+            sneaking: crate::glue::items::sneaking(&*lv.host, player),
+            clicked_face: face,
+        };
+        let (_, _, fits) = large_wheel_target(&lv, click.pos, face, ctx)?;
+        if fits {
+            return None;
+        }
+        let line = mod_api::Text::translate("create.large_water_wheel.not_enough_space", Vec::new());
+        let _ = player.action_bar(&mut *lv.host, line);
+        // The client may have shown the stack used up: write it back at once.
+        if let Some(living) = lv.host.living(player.entity()) {
+            let _ = living.set_hand_item(lv.host, click.hand, event.stack.clone());
+        }
+        Some(InteractionResult::Fail)
+    }
 }
