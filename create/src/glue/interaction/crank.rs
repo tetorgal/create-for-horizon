@@ -32,7 +32,7 @@ impl BlockPart for Crank {
         let player = host.player(click.player)?;
         let held = click.stack.map(|s| s.item().name(&*host));
         let mut lv = ServerLevel::new(host, click.dimension.key().id())?;
-        use_crank(&mut lv, player, click.pos, held.as_deref())
+        use_crank(&mut lv, player, click.pos, click.hand, held.as_deref())
     }
 }
 
@@ -44,6 +44,7 @@ pub(super) fn use_crank(
     lv: &mut ServerLevel<'_>,
     player: PlayerRef,
     pos: [i32; 3],
+    hand: mod_api::Hand,
     held: Option<&str>,
 ) -> Option<InteractionResult> {
     if !item_use_overrides::answers(&*lv.host, player, Block::HandCrank) {
@@ -63,5 +64,10 @@ pub(super) fn use_crank(
         crate::glue::advancements::award(lv.host, player, "hand_crank_000");
     }
     crate::glue::persist::publish(lv);
+    // The arm swings with each turn, as Java's `SUCCESS` swings the clicking hand; told to the
+    // turner too, so a held click swings on every repeat.
+    if let Some(living) = lv.host.living(player.entity()) {
+        living.swing(lv.host, hand, true);
+    }
     Some(InteractionResult::Success)
 }

@@ -68,7 +68,7 @@ pub(super) fn right_click(host: &mut dyn ServerHost, event: &mut RightClickBlock
         // (`answers`) falls through to the plain block's `useWithoutItem`, which answers
         // nothing.
         Block::HandCrank => invoke_use(
-            crank::use_crank(&mut lv, player, click.pos, held.as_deref())
+            crank::use_crank(&mut lv, player, click.pos, click.hand, held.as_deref())
                 .map_or(ItemOn::PassToDefault, ItemOn::Consumed),
             main_hand,
             || None,
