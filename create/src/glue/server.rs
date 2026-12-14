@@ -66,7 +66,7 @@ impl<'a> ServerLevel<'a> {
             return;
         };
         let line = format!(
-            "particle minecraft:block{{block_state:{}}} {} {} {} 0.25 0.25 0.25 0.15 64",
+            "particle minecraft:block{{block_state:{}}} {} {} {} 0.3 0.3 0.3 0 64",
             state_snbt(&text),
             at[0],
             at[1],
