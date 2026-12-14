@@ -37,6 +37,7 @@ fn helped(id: &str) -> bool {
             | "create:white_sail"
             | "create:sail_frame"
             | "create:display_board"
+            | "create:mechanical_press"
     ) || (id.starts_with("create:") && (id.ends_with("_table_cloth") || id.ends_with("_ladder")))
 }
 
@@ -71,8 +72,12 @@ fn target(host: &mut dyn ServerHost, player: PlayerRef) -> Option<Sent> {
     if stacks.is_empty() {
         return None;
     }
-    // `if (mc.player.isShiftKeyDown()) return`.
-    if super::super::items::sneaking(&*host, player) || player.may_build(&*host) != Some(true) {
+    // `if (mc.player.isShiftKeyDown()) return`; the press's helper is the other way round: it
+    // only places while sneaking, so its ghost shows only then.
+    let press = stacks.iter().any(|s| s.item().name(&*host) == "create:mechanical_press");
+    if super::super::items::sneaking(&*host, player) != press
+        || player.may_build(&*host) != Some(true)
+    {
         return None;
     }
     let reach = living
