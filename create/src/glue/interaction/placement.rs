@@ -43,8 +43,9 @@ fn helped(id: &str) -> bool {
     ) || (id.starts_with("create:") && (id.ends_with("_table_cloth") || id.ends_with("_ladder")))
 }
 
-/// A target, its ghost's block state, and whether it fits (a red ghost when not).
-type Sent = ([i32; 3], String, bool);
+/// A target, its ghost's block state, whether it fits (a red ghost when not), and whether the
+/// helper shows (the large wheel's target is sent unshown, for the client's refusal).
+type Sent = ([i32; 3], String, bool, bool);
 
 thread_local! {
     /// The target and ghost last sent to each player.
@@ -74,8 +75,9 @@ fn target(host: &mut dyn ServerHost, player: PlayerRef) -> Option<Sent> {
     if stacks.is_empty() {
         return None;
     }
-    // The large water wheel's preview (`LargeWaterWheelBlockItem`): shown sneaking or not, red
-    // where its plane is not clear.
+    // The large water wheel's target, always known for the client's refusal of a click that
+    // doesn't fit; its ghost (not Create's: an addition) only while sneaking, red where its plane
+    // is not clear.
     if let Some(wheel) = stacks
         .iter()
         .find(|s| s.item().name(&*host) == "create:large_water_wheel")
@@ -83,8 +85,12 @@ fn target(host: &mut dyn ServerHost, player: PlayerRef) -> Option<Sent> {
         return wheel_target(host, player, wheel.item());
     }
     // `if (mc.player.isShiftKeyDown()) return`; the press's helper is the other way round: it
-    // only places while sneaking, so its ghost shows only then.
-    let press = stacks.iter().any(|s| s.item().name(&*host) == "create:mechanical_press");
+    // only places while sneaking, so its ghost shows only then. So does the crushing wheel's
+    // pairing helper (an addition).
+    let press = stacks.iter().any(|s| {
+        let n = s.item().name(&*host);
+        n == "create:mechanical_press" || n == "create:crushing_wheel"
+    });
     if super::super::items::sneaking(&*host, player) != press
         || player.may_build(&*host) != Some(true)
     {
@@ -108,13 +114,18 @@ fn target(host: &mut dyn ServerHost, player: PlayerRef) -> Option<Sent> {
             let (at, axis, fits) =
                 super::super::sources::waterwheels::crusher_target(&lv, pos, face)?;
             let props = [("axis", axis_str(axis).to_owned())];
-            return Some((at, ghost_state(&*lv.host, item, &props).unwrap_or_default(), fits));
+            return Some((
+                at,
+                ghost_state(&*lv.host, item, &props).unwrap_or_default(),
+                fits,
+                true,
+            ));
         }
         let (at, props) = super::super::transmission::helper_target(&lv, pos, point, &id)
             .or_else(|| super::super::copycat::helper_target(&lv, pos, point, &id))
             .or_else(|| super::super::display::helper_target(&lv, pos, point, &id))
             .or_else(|| super::super::decor::helper_target(&lv, player, pos, point, item))?;
-        Some((at, ghost_state(&*lv.host, item, &props).unwrap_or_default(), true))
+        Some((at, ghost_state(&*lv.host, item, &props).unwrap_or_default(), true, true))
     })
 }
 
@@ -149,7 +160,7 @@ fn wheel_target(host: &mut dyn ServerHost, player: PlayerRef, item: ItemKey) -> 
         super::super::sources::waterwheels::large_wheel_target(&lv, hit.block, face, ctx)?;
     let ghost =
         ghost_state(&*lv.host, item, &[("axis", axis_str(axis).to_owned())]).unwrap_or_default();
-    Some((at, ghost, fits))
+    Some((at, ghost, fits, sneaking))
 }
 
 fn axis_str(axis: create_engine::kinetics::Axis) -> &'static str {
@@ -181,11 +192,12 @@ pub(super) fn player_tick(host: &mut dyn ServerHost, player: PlayerRef) {
     }
     SENT.with_borrow_mut(|s| s.insert(key, now.clone()));
     let mut out = vec![u8::from(now.is_some())];
-    if let Some((at, ghost, fits)) = now {
+    if let Some((at, ghost, fits, show)) = now {
         for v in at {
             out.extend_from_slice(&v.to_le_bytes());
         }
         out.push(u8::from(fits));
+        out.push(u8::from(show));
         out.extend_from_slice(ghost.as_bytes());
     }
     net::send_to_player(host, player, CHANNEL, &out);
@@ -209,6 +221,27 @@ thread_local! {
     static GHOST: RefCell<String> = const { RefCell::new(String::new()) };
     /// Whether the target fits: false draws the ghost red.
     static FITS: Cell<bool> = const { Cell::new(true) };
+    /// The large wheel's target (shown or not), its axis (0 x, 1 y, 2 z) and whether it fits.
+    static WHEEL: Cell<Option<([i32; 3], usize, bool)>> = const { Cell::new(None) };
+    /// The red plane of a refused large wheel, and its age in ticks.
+    static OUTLINE: Cell<Option<([i32; 3], usize, u32)>> = const { Cell::new(None) };
+}
+
+/// How long a refused large wheel's outline stays, fade included.
+const OUTLINE_TICKS: u32 = 10;
+
+/// The server's word that it refused a large wheel: the plane to outline red.
+pub(super) const WHEEL_OUTLINE: &str = "create:large_wheel_outline";
+
+pub(super) fn outline_from_server(data: &[u8]) {
+    let v = |i: usize| {
+        data.get(i * 4..4 + i * 4)
+            .and_then(|b| b.try_into().ok())
+            .map(i32::from_le_bytes)
+    };
+    if let (Some(x), Some(y), Some(z), Some(a)) = (v(0), v(1), v(2), data.get(12)) {
+        OUTLINE.set(Some(([x, y, z], usize::from(*a).min(2), 0)));
+    }
 }
 
 /// The client's word that it refused a large wheel's click: the server shows the reason.
@@ -218,14 +251,21 @@ pub(super) const WHEEL_REFUSED: &str = "create:large_wheel_refused";
 /// fit. Refusing here keeps the client from predicting the placement and showing the stack used
 /// up until the server's resync (the server refuses it too, `LargeWheelItem`).
 pub(super) fn refuses_wheel(held: Option<&str>) -> bool {
-    held == Some("create:large_water_wheel")
-        && TARGET.get().is_some()
-        && !FITS.get()
-        && GHOST.with_borrow(|g| g.starts_with("create:large_water_wheel"))
+    let Some((pos, axis, fits)) = WHEEL.get() else {
+        return false;
+    };
+    if held != Some("create:large_water_wheel") || fits {
+        return false;
+    }
+    // `LargeWaterWheelBlockItem.showBounds`: the plane it wanted, outlined red.
+    OUTLINE.set(Some((pos, axis, 0)));
+    true
 }
 
 pub(super) fn reset() {
     TARGET.set(None);
+    WHEEL.set(None);
+    OUTLINE.set(None);
     LAST.set(None);
     ANIMATION.set(0);
     GHOST.with_borrow_mut(String::clear);
@@ -241,16 +281,30 @@ pub(super) fn from_server(data: &[u8]) {
         (Some(1), Some(x), Some(y), Some(z)) => Some([x, y, z]),
         _ => None,
     };
+    let fits = data.get(13).is_none_or(|b| *b != 0);
+    let show = data.get(14).is_none_or(|b| *b != 0);
+    let ghost = data
+        .get(15..)
+        .map(String::from_utf8_lossy)
+        .unwrap_or_default()
+        .into_owned();
+    WHEEL.set(target.filter(|_| ghost.starts_with("create:large_water_wheel")).map(|t| {
+        let axis = if ghost.contains("axis=x") {
+            0
+        } else if ghost.contains("axis=y") {
+            1
+        } else {
+            2
+        };
+        (t, axis, fits)
+    }));
+    let target = target.filter(|_| show);
     TARGET.set(target);
     if target.is_some() {
         LAST.set(target);
     }
-    FITS.set(data.get(13).is_none_or(|b| *b != 0));
-    let ghost = data
-        .get(14..)
-        .map(String::from_utf8_lossy)
-        .unwrap_or_default();
-    GHOST.with_borrow_mut(|g| *g = ghost.into_owned());
+    FITS.set(fits);
+    GHOST.with_borrow_mut(|g| *g = if show { ghost } else { String::new() });
 }
 
 /// The target's direction on the screen from its middle, as GUI pixels go (right, down), and
@@ -287,6 +341,9 @@ fn on_screen(host: &dyn ClientHost, target: [i32; 3]) -> Option<[f32; 2]> {
 
 /// `PlacementClient.tick`'s animation, each client tick.
 pub(super) fn tick() {
+    if let Some((p, a, age)) = OUTLINE.get() {
+        OUTLINE.set((age < OUTLINE_TICKS).then_some((p, a, age + 1)));
+    }
     let a = ANIMATION.get();
     if TARGET.get().is_none() {
         ANIMATION.set(a.saturating_sub(2));
@@ -347,6 +404,19 @@ const INDICATOR: &str = "create:gui/placement_indicator";
 pub(super) fn draw_ghost(host: &dyn ClientHost, event: &mut mod_api::RenderLevelStageEvent<'_>) {
     if event.stage != mod_api::RenderLevelStage::AfterTranslucentBlocks {
         return;
+    }
+    if let Some((p, axis, age)) = OUTLINE.get() {
+        // `new AABB(pos).inflate(1).deflate(normal)`: the 3x3 plane; `colored(0xFF5D6C)`, held a
+        // tick then faded out (the Outliner's removal fade).
+        let fade = 1.0 - (age.saturating_sub(2) as f32 / (OUTLINE_TICKS - 2) as f32);
+        let alpha = (fade.clamp(0.0, 1.0) * 255.0) as u32;
+        let mut min = [0, 1, 2].map(|i| f64::from(p[i]) - 1.0);
+        let mut max = [0, 1, 2].map(|i| f64::from(p[i]) + 2.0);
+        min[axis] += 1.0;
+        max[axis] -= 1.0;
+        let mut lines = Vec::new();
+        crate::glue::logistics::client::box_lines(&mut lines, min, max, (alpha << 24) | 0x00FF_5D6C);
+        let _ = event.draw.lines(&lines);
     }
     let Some(target) = TARGET.get() else {
         return;
