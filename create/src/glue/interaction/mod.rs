@@ -80,7 +80,7 @@ impl Subsystem for Interaction {
                 item_use_overrides::right_click(host, event)
             }
             HostSide::Client(host) => {
-                let held = event.click.stack.map(|s| s.item().name(&*host));
+                let held = event.click.stack.map(|s| crate::glue::names::Named::name(s.item(), &*host));
                 if placement::refuses_wheel(held.as_deref()) {
                     super::net::send_to_server(host, placement::WHEEL_REFUSED, &[]);
                     *event.cancellation_result = InteractionResult::Fail;
