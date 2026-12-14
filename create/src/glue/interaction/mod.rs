@@ -101,11 +101,7 @@ impl Subsystem for Interaction {
         match channel {
             values::VALUE_SETTINGS => values::value_settings_from_client(host, player, data),
             placement::WHEEL_REFUSED => {
-                let line = mod_api::Text::translate(
-                    "create.large_water_wheel.not_enough_space",
-                    Vec::new(),
-                );
-                let _ = player.action_bar(host, line);
+                let _ = player.action_bar(host, not_enough_space());
             }
             _ => return false,
         }
@@ -116,6 +112,7 @@ impl Subsystem for Interaction {
         match channel {
             VALUE => board::values_from_server(data),
             placement::CHANNEL => placement::from_server(data),
+            placement::WHEEL_OUTLINE => placement::outline_from_server(data),
             _ => return false,
         }
         true
@@ -182,4 +179,33 @@ impl Subsystem for Interaction {
     fn run_mod_command(&self, host: &mut dyn ServerHost, event: &mut CommandCall<'_>) -> Flow {
         commands::run(host, event)
     }
+}
+
+/// `CreateLang.translate("large_water_wheel.not_enough_space").color(0xFF5D6C)`.
+fn not_enough_space() -> mod_api::Text {
+    let mut style = mod_api::text::TextStyle::default();
+    style.color = Some("#FF5D6C".to_owned());
+    mod_api::Text::translate("create.large_water_wheel.not_enough_space", Vec::new())
+        .with_style(style)
+}
+
+/// `LargeWaterWheelBlockItem.place` refused on the server: the red line, and the plane it
+/// wanted outlined red on the player's client (`showBounds`).
+pub(crate) fn large_wheel_refused(
+    host: &mut dyn ServerHost,
+    player: PlayerRef,
+    pos: [i32; 3],
+    axis: create_engine::kinetics::Axis,
+) {
+    let _ = player.action_bar(host, not_enough_space());
+    let mut out = Vec::with_capacity(13);
+    for v in pos {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out.push(match axis {
+        create_engine::kinetics::Axis::X => 0,
+        create_engine::kinetics::Axis::Y => 1,
+        create_engine::kinetics::Axis::Z => 2,
+    });
+    super::net::send_to_player(host, player, placement::WHEEL_OUTLINE, &out);
 }

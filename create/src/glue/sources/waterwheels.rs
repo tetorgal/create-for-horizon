@@ -387,7 +387,9 @@ pub(crate) fn large_wheel_target(
         }),
         _ => None,
     };
+    // (An addition, while sneaking: Create places against the clicked face.)
     if let Some((centre, Some(axis))) = master
+        && ctx.sneaking
         && face.axis() == axis
     {
         // Right against it on its axis, so the shafts join: the wheel behind is the one in the
@@ -480,8 +482,7 @@ impl mod_api::ItemPart for LargeWheelItem {
             let _ = living_swing(&mut lv, player, click.hand);
             return Some(InteractionResult::Success);
         }
-        let line = mod_api::Text::translate("create.large_water_wheel.not_enough_space", Vec::new());
-        let _ = player.action_bar(&mut *lv.host, line);
+        crate::glue::interaction::large_wheel_refused(&mut *lv.host, player, at, axis);
         // The client may have shown the stack used up: write it back at once.
         if let Some(living) = lv.host.living(player.entity()) {
             let _ = living.set_hand_item(lv.host, click.hand, Some(event.stack.clone()));
@@ -517,8 +518,8 @@ pub(crate) fn crusher_target(
     Some((at, axis, free(gap) && free(at)))
 }
 
-/// The crushing wheel's pairing helper: placed at `crusher_target` when it fits (not sneaking,
-/// as Create's helpers), else the item's own placement.
+/// The crushing wheel's pairing helper (an addition): placed at `crusher_target` when it fits
+/// and the player sneaks, else the item's own placement.
 pub(crate) struct CrusherItem;
 
 #[mod_api::horizon_part]
@@ -530,7 +531,7 @@ impl mod_api::ItemPart for CrusherItem {
     ) -> Option<InteractionResult> {
         let click = event.click;
         let player = host.players().acting_player()?;
-        if items::sneaking(&*host, player) || player.may_build(&*host) != Some(true) {
+        if !items::sneaking(&*host, player) || player.may_build(&*host) != Some(true) {
             return None;
         }
         let dimension = click.dimension.key().id().to_owned();
