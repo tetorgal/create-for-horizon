@@ -34,6 +34,7 @@ fn ghosted(name: &str) -> bool {
             | "sail_frame"
             | "display_board"
             | "large_water_wheel"
+            | "crushing_wheel"
     ) || name.ends_with("_ladder")
         || name.ends_with("_table_cloth")
 }

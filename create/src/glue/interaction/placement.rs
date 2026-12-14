@@ -39,6 +39,7 @@ fn helped(id: &str) -> bool {
             | "create:display_board"
             | "create:mechanical_press"
             | "create:large_water_wheel"
+            | "create:crushing_wheel"
     ) || (id.starts_with("create:") && (id.ends_with("_table_cloth") || id.ends_with("_ladder")))
 }
 
@@ -102,6 +103,13 @@ fn target(host: &mut dyn ServerHost, player: PlayerRef) -> Option<Sent> {
     stacks.iter().find_map(|s| {
         let item = s.item();
         let id = item.name(&*lv.host);
+        if id == "create:crushing_wheel" {
+            let face = create_engine::kinetics::Dir::from_offset(face_offset(hit.face))?;
+            let (at, axis, fits) =
+                super::super::sources::waterwheels::crusher_target(&lv, pos, face)?;
+            let props = [("axis", axis_str(axis).to_owned())];
+            return Some((at, ghost_state(&*lv.host, item, &props).unwrap_or_default(), fits));
+        }
         let (at, props) = super::super::transmission::helper_target(&lv, pos, point, &id)
             .or_else(|| super::super::copycat::helper_target(&lv, pos, point, &id))
             .or_else(|| super::super::display::helper_target(&lv, pos, point, &id))
@@ -139,13 +147,29 @@ fn wheel_target(host: &mut dyn ServerHost, player: PlayerRef, item: ItemKey) -> 
     let ctx = create_engine::place::Context { yaw, pitch, sneaking, clicked_face: face };
     let (at, axis, fits) =
         super::super::sources::waterwheels::large_wheel_target(&lv, hit.block, face, ctx)?;
-    let a = match axis {
+    let ghost =
+        ghost_state(&*lv.host, item, &[("axis", axis_str(axis).to_owned())]).unwrap_or_default();
+    Some((at, ghost, fits))
+}
+
+fn axis_str(axis: create_engine::kinetics::Axis) -> &'static str {
+    match axis {
         create_engine::kinetics::Axis::X => "x",
         create_engine::kinetics::Axis::Y => "y",
         create_engine::kinetics::Axis::Z => "z",
-    };
-    let ghost = ghost_state(&*lv.host, item, &[("axis", a.to_owned())]).unwrap_or_default();
-    Some((at, ghost, fits))
+    }
+}
+
+/// A clicked face as its offset.
+fn face_offset(face: mod_api::BlockFace) -> [i32; 3] {
+    match face {
+        mod_api::BlockFace::Down => [0, -1, 0],
+        mod_api::BlockFace::Up => [0, 1, 0],
+        mod_api::BlockFace::North => [0, 0, -1],
+        mod_api::BlockFace::South => [0, 0, 1],
+        mod_api::BlockFace::West => [-1, 0, 0],
+        _ => [1, 0, 0],
+    }
 }
 
 /// Each player's tick: their target, sent when it changed.

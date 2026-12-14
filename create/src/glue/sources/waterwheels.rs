@@ -40,6 +40,8 @@ pub(super) fn register(r: &mut dyn Registrar) {
     r.block_part(states::key(Block::WaterWheel), Spaced);
     let large = r.item_key("create:large_water_wheel");
     r.item_part(large, LargeWheelItem);
+    let crusher = r.item_key("create:crushing_wheel");
+    r.item_part(crusher, CrusherItem);
     let _ = BLOCK_PARTICLE.set(r.particle_key("minecraft:block"));
     let Some(kind) = kinetics::kind() else {
         return;
@@ -483,5 +485,77 @@ impl mod_api::ItemPart for LargeWheelItem {
             let _ = living.set_hand_item(lv.host, click.hand, Some(event.stack.clone()));
         }
         Some(InteractionResult::Fail)
+    }
+}
+
+/// A crushing wheel clicked on the side of another, across its axis: the pair's spot two blocks
+/// out, leaving the one-block gap the wheels crush through (`CrushingWheelBlock`'s controller
+/// between them), on the same axis; whether both blocks are free.
+pub(crate) fn crusher_target(
+    lv: &ServerLevel<'_>,
+    clicked: [i32; 3],
+    face: Dir,
+) -> Option<([i32; 3], Axis, bool)> {
+    let id = lv.block(clicked);
+    let (block, info) = (id != 0)
+        .then(|| with_world(|w| w.table.get(id).map(|(b, i)| (b, *i))).flatten())
+        .flatten()?;
+    let axis = info.axis?;
+    if block != Block::CrushingWheel || face.axis() == axis {
+        return None;
+    }
+    let facts = lv.host.block_states();
+    let free = |p: [i32; 3]| {
+        lv.block_state(p)
+            .is_some_and(|s| facts.replaceable(s) == Some(true))
+    };
+    let o = face.offset();
+    let gap = [clicked[0] + o[0], clicked[1] + o[1], clicked[2] + o[2]];
+    let at = [gap[0] + o[0], gap[1] + o[1], gap[2] + o[2]];
+    Some((at, axis, free(gap) && free(at)))
+}
+
+/// The crushing wheel's pairing helper: placed at `crusher_target` when it fits (not sneaking,
+/// as Create's helpers), else the item's own placement.
+pub(crate) struct CrusherItem;
+
+#[mod_api::horizon_part]
+impl mod_api::ItemPart for CrusherItem {
+    fn on_item_use_first(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut mod_api::OnItemUseFirstEvent<'_>,
+    ) -> Option<InteractionResult> {
+        let click = event.click;
+        let player = host.players().acting_player()?;
+        if items::sneaking(&*host, player) || player.may_build(&*host) != Some(true) {
+            return None;
+        }
+        let dimension = click.dimension.key().id().to_owned();
+        let mut lv = ServerLevel::new(host, &dimension)?;
+        let face = Dir::from_offset(click.hit.face)?;
+        let (at, axis, fits) = crusher_target(&lv, click.pos, face)?;
+        if !fits {
+            return None;
+        }
+        let name = match axis {
+            Axis::X => "x",
+            Axis::Y => "y",
+            Axis::Z => "z",
+        };
+        let facts = lv.host.block_states();
+        let state = lv
+            .host
+            .block_state_default(states::key(Block::CrushingWheel))?
+            .with(&facts, "axis", name)
+            .ok()?;
+        lv.set_state(at, state, super::super::server::update_all());
+        lv.place_sound(at);
+        if !items::creative(&*lv.host, player)
+            && let Some(living) = lv.host.living(player.entity())
+        {
+            let _ = living.set_hand_item(lv.host, click.hand, event.stack.clone().shrink(1));
+        }
+        Some(InteractionResult::Success)
     }
 }
