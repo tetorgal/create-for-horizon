@@ -158,8 +158,8 @@ impl mod_api::ItemPart for CogItem {
 }
 
 /// A press clicked on a depot, a belt or a basin goes two blocks above it, the one-block gap
-/// its head presses through (`PressingBehaviour`'s `BELT` and `BASIN` modes), with or without
-/// sneaking, instead of the depot taking it or the press landing on top.
+/// its head presses through (`PressingBehaviour`'s `BELT` and `BASIN` modes), when sneaking: a
+/// plain click keeps the block's own use (the depot takes the press, the basin its item).
 struct PressItem;
 
 /// The press's place over the processing block at `pos`: two blocks up, both blocks free.
@@ -190,7 +190,7 @@ impl mod_api::ItemPart for PressItem {
     ) -> Option<InteractionResult> {
         let click = event.click;
         let player = host.players().acting_player()?;
-        if player.may_build(&*host) != Some(true) {
+        if !sneaking(&*host, player) || player.may_build(&*host) != Some(true) {
             return None;
         }
         let dimension = click.dimension.key().id().to_owned();
