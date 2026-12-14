@@ -47,9 +47,32 @@ pub fn update_all() -> BlockUpdateFlags {
 impl<'a> ServerLevel<'a> {
     /// `BlockHelper.destroyBlockAs`: the state's destroy-block level event.
     pub fn destroy_effect(&mut self, pos: [i32; 3], state: BlockState) {
-        // Horizon: no break-effect call; level event 2001 (`destroyBlock`'s particles and
-        // sound) needs the state's numeric id, which mods don't see. Skipped.
-        let _ = (pos, state);
+        // Horizon: no break-effect call, and level event 2001 needs the state's numeric id,
+        // which mods don't see. Rebuilt as 2001 plays it: the state's break sound at
+        // `(volume + 1) / 2` and `pitch * .8`, and its block crumbs over the block
+        // (`addDestroyBlockEffect`'s 4×4×4 grid, here as one spread burst).
+        let at = [0, 1, 2].map(|i| f64::from(pos[i]) + 0.5);
+        if let Some(sound) = self.host.block_states().sound(state) {
+            let _ = self.level.play_sound(
+                &mut *self.host,
+                &sound.break_sound,
+                at,
+                mod_api::SoundSource::Blocks,
+                (sound.volume + 1.0) / 2.0,
+                sound.pitch * 0.8,
+            );
+        }
+        let Some(text) = self.host.block_state_string(state) else {
+            return;
+        };
+        let line = format!(
+            "particle minecraft:block{{block_state:{}}} {} {} {} 0.25 0.25 0.25 0.15 64",
+            state_snbt(&text),
+            at[0],
+            at[1],
+            at[2]
+        );
+        self.run_command(&line);
     }
 
     /// The level `dimension` names, when it is open and Create's world is.
@@ -223,5 +246,36 @@ impl<'a> ServerLevel<'a> {
                 NeighbourUpdate::OutputSignal,
             );
         }
+    }
+}
+
+/// A state string (`minecraft:oak_log[axis=y]`) as the block state SNBT a particle command
+/// takes: `{Name:"minecraft:oak_log",Properties:{axis:"y"}}`.
+fn state_snbt(state: &str) -> String {
+    let (name, props) = match state.split_once('[') {
+        Some((n, rest)) => (n, rest.trim_end_matches(']')),
+        None => (state, ""),
+    };
+    let props: Vec<String> = props
+        .split(',')
+        .filter_map(|kv| kv.split_once('='))
+        .map(|(k, v)| format!("{k}:\"{v}\""))
+        .collect();
+    if props.is_empty() {
+        format!("{{Name:\"{name}\"}}")
+    } else {
+        format!("{{Name:\"{name}\",Properties:{{{}}}}}", props.join(","))
+    }
+}
+
+#[cfg(test)]
+mod state_snbt_tests {
+    #[test]
+    fn states() {
+        assert_eq!(super::state_snbt("minecraft:stone"), r#"{Name:"minecraft:stone"}"#);
+        assert_eq!(
+            super::state_snbt("minecraft:oak_log[axis=y]"),
+            r#"{Name:"minecraft:oak_log",Properties:{axis:"y"}}"#
+        );
     }
 }
