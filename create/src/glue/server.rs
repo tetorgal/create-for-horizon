@@ -249,33 +249,17 @@ impl<'a> ServerLevel<'a> {
     }
 }
 
-/// A state string (`minecraft:oak_log[axis=y]`) as the block state SNBT a particle command
-/// takes: `{Name:"minecraft:oak_log",Properties:{axis:"y"}}`.
+/// A state string (`minecraft:oak_log[axis=y]`) as the quoted block state a particle command
+/// takes on Horizon (`block_state:"minecraft:oak_log[axis=y]"`; its `{Name:..}` compound form
+/// is refused).
 fn state_snbt(state: &str) -> String {
-    let (name, props) = match state.split_once('[') {
-        Some((n, rest)) => (n, rest.trim_end_matches(']')),
-        None => (state, ""),
-    };
-    let props: Vec<String> = props
-        .split(',')
-        .filter_map(|kv| kv.split_once('='))
-        .map(|(k, v)| format!("{k}:\"{v}\""))
-        .collect();
-    if props.is_empty() {
-        format!("{{Name:\"{name}\"}}")
-    } else {
-        format!("{{Name:\"{name}\",Properties:{{{}}}}}", props.join(","))
-    }
+    format!("\"{}\"", state.replace('"', ""))
 }
 
 #[cfg(test)]
 mod state_snbt_tests {
     #[test]
     fn states() {
-        assert_eq!(super::state_snbt("minecraft:stone"), r#"{Name:"minecraft:stone"}"#);
-        assert_eq!(
-            super::state_snbt("minecraft:oak_log[axis=y]"),
-            r#"{Name:"minecraft:oak_log",Properties:{axis:"y"}}"#
-        );
+        assert_eq!(super::state_snbt("minecraft:oak_log[axis=y]"), r#""minecraft:oak_log[axis=y]""#);
     }
 }
