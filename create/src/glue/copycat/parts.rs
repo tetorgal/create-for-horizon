@@ -96,7 +96,7 @@ fn helper(
 
 /// The copycat helpers' `getOffset`: where a copycat item clicked at `point` on the copycat at
 /// `pos` (`shape`) goes.
-fn target(lv: &ServerLevel<'_>, pos: [i32; 3], point: [f64; 3], shape: Shape) -> Option<[i32; 3]> {
+fn target(lv: &dyn crate::glue::view::View, pos: [i32; 3], point: [f64; 3], shape: Shape) -> Option<[i32; 3]> {
     let hit = [0, 1, 2].map(|i| point[i] - f64::from(pos[i]) - 0.5);
     let step_axis = |f: Dir| match f {
         Dir::North | Dir::South => create_engine::kinetics::Axis::X,
@@ -112,7 +112,7 @@ fn target(lv: &ServerLevel<'_>, pos: [i32; 3], point: [f64; 3], shape: Shape) ->
             let axis = step_axis(facing);
             let pole = |p: [i32; 3]| {
                 lv.block_state(p).is_some_and(|s| {
-                    matches!(shape_of(&*lv.host, s), Some(Shape::Step { facing: f, .. })
+                    matches!(shape_of(lv.view_host(), s), Some(Shape::Step { facing: f, .. })
                         if step_axis(f) == axis)
                 })
             };
@@ -124,12 +124,12 @@ fn target(lv: &ServerLevel<'_>, pos: [i32; 3], point: [f64; 3], shape: Shape) ->
 /// The copycat helpers' target for the indicator: a panel item on a panel, a step on a step,
 /// and what it takes of the clicked one (its facing, a step's half too), for its ghost.
 pub(crate) fn helper_target(
-    lv: &ServerLevel<'_>,
+    lv: &dyn crate::glue::view::View,
     pos: [i32; 3],
     point: [f64; 3],
     item: &str,
 ) -> Option<crate::glue::interaction::HelperTarget> {
-    let shape = shape_of(&*lv.host, lv.block_state(pos)?)?;
+    let shape = shape_of(lv.view_host(), lv.block_state(pos)?)?;
     let (own, props) = match shape {
         Shape::Panel(f) => ("create:copycat_panel", vec![("facing", cc::dir_name(f))]),
         Shape::Step { facing, top } => (

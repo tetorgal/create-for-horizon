@@ -347,26 +347,17 @@ pub fn flow_at(lv: &ServerLevel<'_>, at: [i32; 3]) -> [f64; 3] {
 /// (`RotatedPillarKineticBlock`'s rule), and whether the eight blocks around it in its plane are
 /// free. Refused against a face across its axis, it tries once more a block further out.
 pub(crate) fn large_wheel_target(
-    lv: &ServerLevel<'_>,
+    lv: &dyn crate::glue::view::View,
     clicked: [i32; 3],
     face: Dir,
     ctx: create_engine::place::Context,
 ) -> Option<([i32; 3], Axis, bool)> {
-    let facts = lv.host.block_states();
-    let free = |p: [i32; 3]| {
-        lv.block_state(p)
-            .is_some_and(|s| facts.replaceable(s) == Some(true))
-    };
+    let free = |p: [i32; 3]| lv.free(p);
     let add = |p: [i32; 3], d: Dir| {
         let o = d.offset();
         [p[0] + o[0], p[1] + o[1], p[2] + o[2]]
     };
-    let info = |p: [i32; 3]| {
-        let id = lv.block(p);
-        (id != 0)
-            .then(|| with_world(|w| w.table.get(id).map(|(b, i)| (b, *i))).flatten())
-            .flatten()
-    };
+    let info = |p: [i32; 3]| lv.info(p);
     // In a row: a large wheel (or one of its frame blocks) clicked on a face along its axis
     // lines the new wheel up with that wheel's centre, so their shafts meet.
     let master = match info(clicked) {
@@ -495,23 +486,16 @@ impl mod_api::ItemPart for LargeWheelItem {
 /// out, leaving the one-block gap the wheels crush through (`CrushingWheelBlock`'s controller
 /// between them), on the same axis; whether both blocks are free.
 pub(crate) fn crusher_target(
-    lv: &ServerLevel<'_>,
+    lv: &dyn crate::glue::view::View,
     clicked: [i32; 3],
     face: Dir,
 ) -> Option<([i32; 3], Axis, bool)> {
-    let id = lv.block(clicked);
-    let (block, info) = (id != 0)
-        .then(|| with_world(|w| w.table.get(id).map(|(b, i)| (b, *i))).flatten())
-        .flatten()?;
+    let (block, info) = lv.info(clicked)?;
     let axis = info.axis?;
     if block != Block::CrushingWheel || face.axis() == axis {
         return None;
     }
-    let facts = lv.host.block_states();
-    let free = |p: [i32; 3]| {
-        lv.block_state(p)
-            .is_some_and(|s| facts.replaceable(s) == Some(true))
-    };
+    let free = |p: [i32; 3]| lv.free(p);
     let o = face.offset();
     let gap = [clicked[0] + o[0], clicked[1] + o[1], clicked[2] + o[2]];
     let at = [gap[0] + o[0], gap[1] + o[1], gap[2] + o[2]];

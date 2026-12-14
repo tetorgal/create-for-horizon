@@ -560,9 +560,9 @@ fn use_cloth(
 
 /// `TableClothBlock.PlacementHelper.getOffset`: the free side of the cloth at `pos` nearest the
 /// hit `point`.
-fn cloth_target(lv: &ServerLevel<'_>, pos: [i32; 3], point: [f64; 3]) -> Option<[i32; 3]> {
+fn cloth_target(lv: &dyn crate::glue::view::View, pos: [i32; 3], point: [f64; 3]) -> Option<[i32; 3]> {
     let hit = [0, 1, 2].map(|i| point[i] - f64::from(pos[i]) - 0.5);
-    let facts = lv.host.block_states();
+    let facts = lv.view_host().block_states();
     decor::table_cloth_directions(hit)
         .into_iter()
         .map(|d| add(pos, d))
@@ -575,13 +575,13 @@ fn cloth_target(lv: &ServerLevel<'_>, pos: [i32; 3], point: [f64; 3]) -> Option<
 /// `SailBlock.PlacementHelper.getOffset`: the free side nearest the hit `point` of the sail at
 /// `pos` facing `facing`, in its plane.
 fn sail_target(
-    lv: &ServerLevel<'_>,
+    lv: &dyn crate::glue::view::View,
     pos: [i32; 3],
     point: [f64; 3],
     facing: Dir,
 ) -> Option<[i32; 3]> {
     let hit = [0, 1, 2].map(|i| point[i] - f64::from(pos[i]) - 0.5);
-    let facts = lv.host.block_states();
+    let facts = lv.view_host().block_states();
     create_engine::place::ordered_by_distance(hit, |d| d.axis() != facing.axis())
         .into_iter()
         .map(|d| add(pos, d))
@@ -593,16 +593,13 @@ fn sail_target(
 
 /// The cloth, sail and girder helpers' targets for the indicator (`PlacementClient`).
 pub(crate) fn helper_target(
-    lv: &ServerLevel<'_>,
+    lv: &dyn crate::glue::view::View,
     player: PlayerRef,
     pos: [i32; 3],
     point: [f64; 3],
     item: &str,
 ) -> Option<crate::glue::interaction::HelperTarget> {
-    let (block, info) = lv
-        .block_state(pos)
-        .and_then(states::id)
-        .and_then(block_of)?;
+    let (block, info) = lv.info(pos)?;
     if item.starts_with("create:")
         && item.ends_with("_table_cloth")
         && super::cloth::is_cloth(block)

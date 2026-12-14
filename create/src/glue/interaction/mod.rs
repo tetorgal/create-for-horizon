@@ -121,7 +121,7 @@ impl Subsystem for Interaction {
     fn client_tick(&self, host: &mut dyn ClientHost) {
         board::tick(host);
         value_text::tick(host);
-        placement::tick();
+        placement::tick(&*host);
     }
 
     /// The block looked at is drawn each frame while it shows its value box's number.

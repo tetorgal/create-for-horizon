@@ -1,11 +1,12 @@
 //! The placement helpers' feedback (catnip's `PlacementClient`): while a held item's placement
 //! helper would place a block from the one looked at, the block it would place shows there as a
 //! ghost (`ghost.rs`) and an arrow beside the crosshair points toward it, fading in over 10
-//! ticks and out at twice that pace. The helpers are the server's (their rules read the
-//! server's world), so the server finds each player's target as `PlacementClient.checkHelpers`
-//! does (not sneaking; the main hand, then the off hand), with the ghost's state (the held
-//! block's default state through the offset's transform, `IPlacementHelper.getOffset`), and
-//! sends them when they change.
+//! ticks and out at twice that pace. As `PlacementClient.tick` does, the client finds its own
+//! target each tick (`compute`, reading its level through `view::View`, the same rules the
+//! server's helpers place with), so the ghost keeps up with the view: not sneaking, the main
+//! hand, then the off hand, with the ghost's state (the held block's default state through the
+//! offset's transform, `IPlacementHelper.getOffset`). Only the display board's helper reads
+//! data the server alone keeps: the server sends that target.
 //!
 //! The arrow is Ponder's default `TEXTURE` indicator (`PlacementClient.textured`): a frame of
 //! Ponder's sheet of 16 arrows (`create:gui/placement_indicator`, MIT), the angle toward the
@@ -14,6 +15,7 @@
 
 use super::super::net;
 use super::super::server::ServerLevel;
+use super::super::view::View;
 use crate::glue::names::Named as _;
 use crate::glue::owned::OwnedEquipment as _;
 use mod_api::{
@@ -63,78 +65,80 @@ fn ghost_state(host: &dyn Host, item: ItemKey, props: &[(&str, String)]) -> Opti
     host.block_state_string(state)
 }
 
-/// `PlacementClient.checkHelpers` for `player`, on the server: the first helper of the main
-/// hand's item, then the off hand's, with a target from the block looked at, and its ghost.
-fn target(host: &mut dyn ServerHost, player: PlayerRef) -> Option<Sent> {
+/// `PlacementClient.checkHelpers` for `player` from the block `pos` they look at (the `point`
+/// hit on its `face`), read through `v`: the first helper of the main hand's item, then the off
+/// hand's, with its target and ghost. The same on both sides: the client runs it each tick for
+/// its ghost, and the helpers' placements on the server read the same rules.
+fn compute(
+    v: &dyn View,
+    player: PlayerRef,
+    pos: [i32; 3],
+    point: [f64; 3],
+    face: create_engine::kinetics::Dir,
+) -> Option<Sent> {
+    let host = v.view_host();
     let living = host.living(player.entity())?;
     let stacks: Vec<_> = [Hand::Main, Hand::Off]
         .into_iter()
-        .filter_map(|h| living.hand_item(&*host, h))
-        .filter(|s| helped(&s.item().name(&*host)))
+        .filter_map(|h| living.hand_item(host, h))
+        .filter(|s| helped(&s.item().name(host)))
         .collect();
-    if stacks.is_empty() {
+    if stacks.is_empty() || player.may_build(host) != Some(true) {
         return None;
     }
+    let sneaking = super::super::items::sneaking(host, player);
     // The large water wheel's target, always known for the client's refusal of a click that
-    // doesn't fit; its ghost (not Create's: an addition) only while sneaking, red where its plane
-    // is not clear.
+    // doesn't fit; its ghost (not Create's: an addition) only while sneaking, red where its
+    // plane is not clear.
     if let Some(wheel) = stacks
         .iter()
-        .find(|s| s.item().name(&*host) == "create:large_water_wheel")
+        .find(|s| s.item().name(host) == "create:large_water_wheel")
     {
-        return wheel_target(host, player, wheel.item());
+        let [yaw, pitch] = player.entity().rotation(host)?;
+        let ctx = create_engine::place::Context { yaw, pitch, sneaking, clicked_face: face };
+        let (at, axis, fits) =
+            super::super::sources::waterwheels::large_wheel_target(v, pos, face, ctx)?;
+        let props = [("axis", axis_str(axis).to_owned())];
+        let ghost = ghost_state(host, wheel.item(), &props).unwrap_or_default();
+        return Some((at, ghost, fits, sneaking));
     }
     // `if (mc.player.isShiftKeyDown()) return`; the press's helper is the other way round: it
     // only places while sneaking, so its ghost shows only then. So does the crushing wheel's
     // pairing helper (an addition).
     let press = stacks.iter().any(|s| {
-        let n = s.item().name(&*host);
+        let n = s.item().name(host);
         n == "create:mechanical_press" || n == "create:crushing_wheel"
     });
-    if super::super::items::sneaking(&*host, player) != press
-        || player.may_build(&*host) != Some(true)
-    {
+    if sneaking != press {
         return None;
     }
-    let reach = living
-        .attribute_value(&*host, "minecraft:block_interaction_range")
-        .unwrap_or(4.5);
-    let hit = player.entity().pick(&*host, reach)?;
-    if hit.miss {
-        return None;
-    }
-    let dimension = player.dimension(&*host)?.to_string();
-    let lv = ServerLevel::new(host, &dimension)?;
-    let (pos, point) = (hit.block, hit.location);
     stacks.iter().find_map(|s| {
         let item = s.item();
-        let id = item.name(&*lv.host);
+        let id = item.name(host);
         if id == "create:crushing_wheel" {
-            let face = create_engine::kinetics::Dir::from_offset(face_offset(hit.face))?;
             let (at, axis, fits) =
-                super::super::sources::waterwheels::crusher_target(&lv, pos, face)?;
+                super::super::sources::waterwheels::crusher_target(v, pos, face)?;
             let props = [("axis", axis_str(axis).to_owned())];
-            return Some((
-                at,
-                ghost_state(&*lv.host, item, &props).unwrap_or_default(),
-                fits,
-                true,
-            ));
+            return Some((at, ghost_state(host, item, &props).unwrap_or_default(), fits, true));
         }
-        let (at, props) = super::super::transmission::helper_target(&lv, pos, point, &id)
-            .or_else(|| super::super::copycat::helper_target(&lv, pos, point, &id))
-            .or_else(|| super::super::display::helper_target(&lv, pos, point, &id))
-            .or_else(|| super::super::decor::helper_target(&lv, player, pos, point, item))?;
-        Some((at, ghost_state(&*lv.host, item, &props).unwrap_or_default(), true, true))
+        let (at, props) = super::super::transmission::helper_target(v, pos, point, &id)
+            .or_else(|| super::super::copycat::helper_target(v, pos, point, &id))
+            .or_else(|| super::super::decor::helper_target(v, player, pos, point, item))?;
+        Some((at, ghost_state(host, item, &props).unwrap_or_default(), true, true))
     })
 }
 
-/// The large wheel's target from the block `player` looks at.
-fn wheel_target(host: &mut dyn ServerHost, player: PlayerRef, item: ItemKey) -> Option<Sent> {
-    if player.may_build(&*host) != Some(true) {
+/// The display board's helper, on the server: its rule reads the board controllers only the
+/// server keeps, so its target is sent (the others the client finds itself, `client_tick`).
+fn target(host: &mut dyn ServerHost, player: PlayerRef) -> Option<Sent> {
+    let living = host.living(player.entity())?;
+    let board = [Hand::Main, Hand::Off]
+        .into_iter()
+        .filter_map(|h| living.hand_item(&*host, h))
+        .find(|s| s.item().name(&*host) == "create:display_board")?;
+    if super::super::items::sneaking(&*host, player) || player.may_build(&*host) != Some(true) {
         return None;
     }
-    let living = host.living(player.entity())?;
     let reach = living
         .attribute_value(&*host, "minecraft:block_interaction_range")
         .unwrap_or(4.5);
@@ -142,25 +146,23 @@ fn wheel_target(host: &mut dyn ServerHost, player: PlayerRef, item: ItemKey) -> 
     if hit.miss {
         return None;
     }
-    let [yaw, pitch] = player.entity().rotation(&*host)?;
-    let sneaking = super::super::items::sneaking(&*host, player);
     let dimension = player.dimension(&*host)?.to_string();
     let lv = ServerLevel::new(host, &dimension)?;
-    use create_engine::kinetics::Dir;
-    let face = match hit.face {
-        mod_api::BlockFace::Down => Dir::Down,
-        mod_api::BlockFace::Up => Dir::Up,
-        mod_api::BlockFace::North => Dir::North,
-        mod_api::BlockFace::South => Dir::South,
-        mod_api::BlockFace::West => Dir::West,
-        _ => Dir::East,
+    let item = board.item();
+    let (at, props) = super::super::display::helper_target(&lv, hit.block, hit.location, "create:display_board")?;
+    Some((at, ghost_state(&*lv.host, item, &props).unwrap_or_default(), true, true))
+}
+
+/// This client's own helpers, each client tick (`PlacementClient.tick`): from the block under
+/// the crosshair, read from the client's level, so the ghost keeps up with the view.
+fn client_target(host: &dyn ClientHost) -> Option<Sent> {
+    let Some(mod_api::CrosshairTarget::Block { pos, hit, .. }) = host.crosshair_target() else {
+        return None;
     };
-    let ctx = create_engine::place::Context { yaw, pitch, sneaking, clicked_face: face };
-    let (at, axis, fits) =
-        super::super::sources::waterwheels::large_wheel_target(&lv, hit.block, face, ctx)?;
-    let ghost =
-        ghost_state(&*lv.host, item, &[("axis", axis_str(axis).to_owned())]).unwrap_or_default();
-    Some((at, ghost, fits, sneaking))
+    let player = host.local_player()?;
+    let view = super::super::view::ClientView::new(host)?;
+    let face = create_engine::kinetics::Dir::from_offset(hit.face)?;
+    compute(&view, player, [pos.x, pos.y, pos.z], hit.point, face)
 }
 
 fn axis_str(axis: create_engine::kinetics::Axis) -> &'static str {
@@ -171,17 +173,6 @@ fn axis_str(axis: create_engine::kinetics::Axis) -> &'static str {
     }
 }
 
-/// A clicked face as its offset.
-fn face_offset(face: mod_api::BlockFace) -> [i32; 3] {
-    match face {
-        mod_api::BlockFace::Down => [0, -1, 0],
-        mod_api::BlockFace::Up => [0, 1, 0],
-        mod_api::BlockFace::North => [0, 0, -1],
-        mod_api::BlockFace::South => [0, 0, 1],
-        mod_api::BlockFace::West => [-1, 0, 0],
-        _ => [1, 0, 0],
-    }
-}
 
 /// Each player's tick: their target, sent when it changed.
 pub(super) fn player_tick(host: &mut dyn ServerHost, player: PlayerRef) {
@@ -221,6 +212,8 @@ thread_local! {
     static GHOST: RefCell<String> = const { RefCell::new(String::new()) };
     /// Whether the target fits: false draws the ghost red.
     static FITS: Cell<bool> = const { Cell::new(true) };
+    /// The server's last target (the display board's helper).
+    static SERVER: RefCell<Option<Sent>> = const { RefCell::new(None) };
     /// The large wheel's target (shown or not), its axis (0 x, 1 y, 2 z) and whether it fits.
     static WHEEL: Cell<Option<([i32; 3], usize, bool)>> = const { Cell::new(None) };
     /// The red plane of a refused large wheel, and its age in ticks.
@@ -264,6 +257,7 @@ pub(super) fn refuses_wheel(held: Option<&str>) -> bool {
 
 pub(super) fn reset() {
     TARGET.set(None);
+    SERVER.with_borrow_mut(|s| *s = None);
     WHEEL.set(None);
     OUTLINE.set(None);
     LAST.set(None);
@@ -271,23 +265,34 @@ pub(super) fn reset() {
     GHOST.with_borrow_mut(String::clear);
 }
 
+/// The server's target (the display board's): kept, and shown while the client has none.
 pub(super) fn from_server(data: &[u8]) {
     let v = |i: usize| {
         data.get(1 + i * 4..5 + i * 4)
             .and_then(|b| b.try_into().ok())
             .map(i32::from_le_bytes)
     };
-    let target = match (data.first(), v(0), v(1), v(2)) {
-        (Some(1), Some(x), Some(y), Some(z)) => Some([x, y, z]),
+    let sent = match (data.first(), v(0), v(1), v(2)) {
+        (Some(1), Some(x), Some(y), Some(z)) => Some((
+            [x, y, z],
+            data.get(15..)
+                .map(String::from_utf8_lossy)
+                .unwrap_or_default()
+                .into_owned(),
+            data.get(13).is_none_or(|b| *b != 0),
+            data.get(14).is_none_or(|b| *b != 0),
+        )),
         _ => None,
     };
-    let fits = data.get(13).is_none_or(|b| *b != 0);
-    let show = data.get(14).is_none_or(|b| *b != 0);
-    let ghost = data
-        .get(15..)
-        .map(String::from_utf8_lossy)
-        .unwrap_or_default()
-        .into_owned();
+    SERVER.with_borrow_mut(|s| *s = sent);
+}
+
+/// Shows a target: its ghost, its arrow, and the large wheel's fit for the click's refusal.
+fn apply(sent: Option<Sent>) {
+    let (target, ghost, fits, show) = match sent {
+        Some((t, g, f, s)) => (Some(t), g, f, s),
+        None => (None, String::new(), true, false),
+    };
     WHEEL.set(target.filter(|_| ghost.starts_with("create:large_water_wheel")).map(|t| {
         let axis = if ghost.contains("axis=x") {
             0
@@ -340,7 +345,9 @@ fn on_screen(host: &dyn ClientHost, target: [i32; 3]) -> Option<[f32; 2]> {
 }
 
 /// `PlacementClient.tick`'s animation, each client tick.
-pub(super) fn tick() {
+pub(super) fn tick(host: &dyn ClientHost) {
+    let own = client_target(host);
+    apply(own.or_else(|| SERVER.with_borrow(Clone::clone)));
     if let Some((p, a, age)) = OUTLINE.get() {
         OUTLINE.set((age < OUTLINE_TICKS).then_some((p, a, age + 1)));
     }

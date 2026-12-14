@@ -54,13 +54,13 @@ mod tick;
 /// The decor helpers' target for the placement indicator (cloths, sails, girders, metal
 /// ladders): where `item` clicked at `point` on the block at `pos` would go.
 pub(crate) fn helper_target(
-    lv: &super::server::ServerLevel<'_>,
+    lv: &dyn crate::glue::view::View,
     player: mod_api::PlayerRef,
     pos: [i32; 3],
     point: [f64; 3],
     item: mod_api::ItemKey,
 ) -> Option<crate::glue::interaction::HelperTarget> {
-    let id = item.name(&*lv.host);
+    let id = item.name(lv.view_host());
     clicks::helper_target(lv, player, pos, point, &id)
         .or_else(|| ladders::helper_target(lv, player, pos, item))
 }
