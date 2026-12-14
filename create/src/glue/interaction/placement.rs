@@ -37,6 +37,7 @@ fn helped(id: &str) -> bool {
             | "create:white_sail"
             | "create:sail_frame"
             | "create:display_board"
+            | "create:mechanical_press"
     ) || (id.starts_with("create:") && (id.ends_with("_table_cloth") || id.ends_with("_ladder")))
 }
 

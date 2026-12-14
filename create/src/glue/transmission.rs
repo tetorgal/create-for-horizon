@@ -43,6 +43,8 @@ pub fn register(r: &mut dyn Registrar) {
     r.item_part(cog, CogItem(false));
     let large = r.item_key("create:large_cogwheel");
     r.item_part(large, CogItem(true));
+    let press = r.item_key("create:mechanical_press");
+    r.item_part(press, PressItem);
     r.block_part(states::key(Block::Gearbox), GearboxPick);
 }
 
@@ -152,6 +154,65 @@ impl mod_api::ItemPart for CogItem {
         let dimension = click.dimension.key().id().to_owned();
         let mut lv = ServerLevel::new(host, &dimension)?;
         cog_helper(&mut lv, player, click, event.stack, self.0, click.pos)
+    }
+}
+
+/// A press clicked on a depot, a belt or a basin goes two blocks above it, the one-block gap
+/// its head presses through (`PressingBehaviour`'s `BELT` and `BASIN` modes), with or without
+/// sneaking, instead of the depot taking it or the press landing on top.
+struct PressItem;
+
+/// The press's place over the processing block at `pos`: two blocks up, both blocks free.
+fn press_target(lv: &ServerLevel<'_>, pos: [i32; 3]) -> Option<[i32; 3]> {
+    let state = lv.block_state(pos)?;
+    let (block, _) =
+        with_world(|w| w.table.get(states::id(state)?).map(|(b, i)| (b, *i))).flatten()?;
+    if !matches!(block, Block::Depot | Block::Belt | Block::Basin) {
+        return None;
+    }
+    let gap = add(pos, Dir::Up);
+    let at = add(gap, Dir::Up);
+    (lv.free(gap) && lv.free(at)).then_some(at)
+}
+
+/// `HorizontalKineticBlock.getStateForPlacement`'s facing: opposite the player's look.
+fn press_facing(host: &dyn mod_api::Host, player: PlayerRef) -> &'static str {
+    let yaw = player.entity().rotation(host).map_or(0.0, |r| r[0]);
+    super::kinetics::dir_name(create_engine::decor::horizontal_facing(yaw).opposite())
+}
+
+#[mod_api::horizon_part]
+impl mod_api::ItemPart for PressItem {
+    fn on_item_use_first(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut OnItemUseFirstEvent<'_>,
+    ) -> Option<InteractionResult> {
+        let click = event.click;
+        let player = host.players().acting_player()?;
+        if player.may_build(&*host) != Some(true) {
+            return None;
+        }
+        let dimension = click.dimension.key().id().to_owned();
+        let mut lv = ServerLevel::new(host, &dimension)?;
+        let at = press_target(&lv, click.pos)?;
+        let facing = press_facing(&*lv.host, player);
+        let state = state_of(&*lv.host, Block::MechanicalPress, &[("facing", facing)])?;
+        let mut placed = super::subsystem::Placed {
+            placer: Some(player.entity()),
+            pos: mod_api::BlockPos::new(at[0], at[1], at[2]),
+            state,
+            cancelled: false,
+        };
+        for s in super::SUBSYSTEMS {
+            if let mod_api::Flow::Cancel = s.entity_place(&mut *lv.host, &mut placed) {
+                return Some(InteractionResult::Fail);
+            }
+        }
+        lv.set_state(at, state, update_all());
+        lv.place_sound(at);
+        use_one(&mut *lv.host, player, click.hand, event.stack);
+        Some(InteractionResult::Success)
     }
 }
 
@@ -333,6 +394,10 @@ pub(crate) fn helper_target(
     let state = lv.block_state(pos)?;
     let (block, info) =
         with_world(|w| w.table.get(states::id(state)?).map(|(b, i)| (b, *i))).flatten()?;
+    if item == "create:mechanical_press" {
+        let at = press_target(lv, pos)?;
+        return Some((at, vec![("facing", "north".to_owned())]));
+    }
     let large = match item {
         "create:cogwheel" => Some(false),
         "create:large_cogwheel" => Some(true),
