@@ -359,16 +359,56 @@ pub(crate) fn large_wheel_target(
         let o = d.offset();
         [p[0] + o[0], p[1] + o[1], p[2] + o[2]]
     };
-    let pos = if free(clicked) { clicked } else { add(clicked, face) };
-    if !free(pos) {
-        return None;
-    }
     let info = |p: [i32; 3]| {
         let id = lv.block(p);
         (id != 0)
             .then(|| with_world(|w| w.table.get(id).map(|(b, i)| (b, *i))).flatten())
             .flatten()
     };
+    // In a row: a large wheel (or one of its frame blocks) clicked on a face along its axis
+    // lines the new wheel up with that wheel's centre, so their shafts meet.
+    let master = match info(clicked) {
+        Some((Block::LargeWaterWheel, i)) => Some((clicked, i.axis)),
+        Some((Block::WaterWheelStructure, i)) => i.facing.and_then(|f| {
+            let one = add(clicked, f);
+            match info(one)? {
+                (Block::LargeWaterWheel, w) => Some((one, w.axis)),
+                (Block::WaterWheelStructure, g) => {
+                    let two = add(one, g.facing?);
+                    match info(two)? {
+                        (Block::LargeWaterWheel, w) => Some((two, w.axis)),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            }
+        }),
+        _ => None,
+    };
+    let fits_on = |at: [i32; 3], axis: Axis| {
+        free(at)
+            && create_engine::waterwheel::plane(axis)
+                .into_iter()
+                .all(|o| free([at[0] + o[0], at[1] + o[1], at[2] + o[2]]))
+            && info(add(at, Dir::from_axis(axis, false)))
+                .is_none_or(|(b, _)| b != Block::LargeWaterWheel)
+    };
+    if let Some((centre, Some(axis))) = master
+        && face.axis() == axis
+    {
+        let next = add(centre, face);
+        let after = add(next, face);
+        for at in [next, after] {
+            if fits_on(at, axis) {
+                return Some((at, axis, true));
+            }
+        }
+        return Some((next, axis, false));
+    }
+    let pos = if free(clicked) { clicked } else { add(clicked, face) };
+    if !free(pos) {
+        return None;
+    }
     // A shaft (or cog, or wheel) beside it along the side's axis.
     let shaft = |side: Dir| {
         info(add(pos, side)).is_some_and(|(b, i)| {
@@ -396,6 +436,7 @@ pub(crate) fn large_wheel_target(
             .all(|o| free([at[0] + o[0], at[1] + o[1], at[2] + o[2]]))
             && info(behind).is_none_or(|(b, _)| b != Block::LargeWaterWheel)
     };
+    crate::create_log!("[create] large wheel: clicked {clicked:?} face {face:?} pos {pos:?} axis {axis:?} fits {}", fits(pos));
     if fits(pos) {
         return Some((pos, axis, true));
     }
@@ -418,6 +459,7 @@ impl mod_api::ItemPart for LargeWheelItem {
         event: &mut mod_api::OnItemUseFirstEvent<'_>,
     ) -> Option<InteractionResult> {
         let click = event.click;
+        crate::create_log!("[create] large wheel item use first: {:?} {:?}", click.pos, click.hit.face);
         let player = host.players().acting_player()?;
         let dimension = click.dimension.key().id().to_owned();
         let lv = ServerLevel::new(host, &dimension)?;
@@ -430,6 +472,7 @@ impl mod_api::ItemPart for LargeWheelItem {
             clicked_face: face,
         };
         let (_, _, fits) = large_wheel_target(&lv, click.pos, face, ctx)?;
+        crate::create_log!("[create] large wheel item: fits {fits}");
         if fits {
             return None;
         }

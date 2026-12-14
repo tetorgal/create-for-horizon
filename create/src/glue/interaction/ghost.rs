@@ -277,11 +277,37 @@ pub(super) fn draw(
         // `translate(.5)`, `scale(.85)`, `translate(-.5)` in the block at `pos`.
         [0, 1, 2].map(|i| f64::from(pos[i]) + 0.5 + (f64::from(p[i]) - 0.5) * 0.85)
     };
+    // The pipeline tests depth but cannot write it, so every face of the model would show
+    // through the others: faces turned away from the camera are left out (the culling the
+    // game's own block render does), and the rest drawn far to near.
+    let eye = host.camera().map(|c| c.position);
+    let mut by_dist: HashMap<usize, Vec<(f64, PipelineQuad)>> = HashMap::new();
     for (sprite, corners, uv) in quads(host, state) {
-        by_sprite
+        let c = corners.map(at);
+        let mid = [0, 1, 2].map(|i| (c[0][i] + c[1][i] + c[2][i] + c[3][i]) / 4.0);
+        let mut dist = 0.0;
+        if let Some(eye) = eye {
+            let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+            let (u, v) = (sub(c[1], c[0]), sub(c[2], c[1]));
+            let n = [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ];
+            let to_eye = sub(eye, mid);
+            if n[0] * to_eye[0] + n[1] * to_eye[1] + n[2] * to_eye[2] < 0.0 {
+                continue;
+            }
+            dist = to_eye.iter().map(|d| d * d).sum::<f64>();
+        }
+        by_dist
             .entry(sprite)
             .or_default()
-            .push(PipelineQuad::new(corners.map(at), uv, color));
+            .push((dist, PipelineQuad::new(c, uv, color)));
+    }
+    for (sprite, mut list) in by_dist {
+        list.sort_by(|a, b| b.0.total_cmp(&a.0));
+        by_sprite.insert(sprite, list.into_iter().map(|(_, q)| q).collect());
     }
     for (sprite, quads) in by_sprite {
         let Ok(id) = Identifier::parse(&pipeline_id(sprite)) else {
