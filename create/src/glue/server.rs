@@ -63,6 +63,7 @@ impl<'a> ServerLevel<'a> {
             );
         }
         let Some(text) = self.host.block_state_string(state) else {
+            crate::create_log!("[create] destroy_effect {pos:?}: no state string");
             return;
         };
         let line = format!(
@@ -72,7 +73,8 @@ impl<'a> ServerLevel<'a> {
             at[1],
             at[2]
         );
-        self.run_command(&line);
+        let ok = self.run_command(&line);
+        crate::create_log!("[create] destroy_effect {pos:?} {text}: `{line}` -> {ok}");
     }
 
     /// The level `dimension` names, when it is open and Create's world is.
