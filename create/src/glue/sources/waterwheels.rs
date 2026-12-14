@@ -437,7 +437,7 @@ impl mod_api::ItemPart for LargeWheelItem {
         let _ = player.action_bar(&mut *lv.host, line);
         // The client may have shown the stack used up: write it back at once.
         if let Some(living) = lv.host.living(player.entity()) {
-            let _ = living.set_hand_item(lv.host, click.hand, event.stack.clone());
+            let _ = living.set_hand_item(lv.host, click.hand, Some(event.stack.clone()));
         }
         Some(InteractionResult::Fail)
     }
