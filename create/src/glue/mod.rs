@@ -38,6 +38,7 @@ pub mod stock;
 pub mod subsystem;
 pub mod trains;
 pub mod transmission;
+pub(crate) mod view;
 pub mod world;
 
 use create_engine::world::StateTable;

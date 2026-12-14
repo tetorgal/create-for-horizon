@@ -14,6 +14,7 @@
 //! from particles and the sound, `ServerLevel::destroy_effect`). Left out for want of API:
 //! connected casing textures (`CTModel`), see `API_GAPS.md`.
 
+use super::view::{self, View};
 use super::items::{creative, sneaking};
 use super::server::{ServerLevel, update_all};
 use super::states;
@@ -163,10 +164,8 @@ impl mod_api::ItemPart for CogItem {
 struct PressItem;
 
 /// The press's place over the processing block at `pos`: two blocks up, both blocks free.
-fn press_target(lv: &ServerLevel<'_>, pos: [i32; 3]) -> Option<[i32; 3]> {
-    let state = lv.block_state(pos)?;
-    let (block, _) =
-        with_world(|w| w.table.get(states::id(state)?).map(|(b, i)| (b, *i))).flatten()?;
+pub(crate) fn press_target(lv: &dyn View, pos: [i32; 3]) -> Option<[i32; 3]> {
+    let (block, _) = lv.info(pos)?;
     if !matches!(block, Block::Depot | Block::Belt | Block::Basin) {
         return None;
     }
@@ -286,20 +285,13 @@ impl mod_api::BlockPart for Clicked {
 /// `SpeedControllerBlock.PlacementHelper.getOffset`: the large cog's place above the controller
 /// at `pos` on its horizontal `axis` and the cog's axis across it, when that place can be
 /// replaced and a large cog may stand there (`isValidCogwheelPosition`).
-fn controller_target(
-    lv: &ServerLevel<'_>,
-    pos: [i32; 3],
-    axis: Axis,
-) -> Option<([i32; 3], Axis)> {
+fn controller_target(lv: &dyn View, pos: [i32; 3], axis: Axis) -> Option<([i32; 3], Axis)> {
     let above = add(pos, Dir::Up);
     if !lv.free(above) {
         return None;
     }
     let across = if axis == Axis::X { Axis::Z } else { Axis::X };
-    let dim = lv.dim;
-    with_world(|w| w.valid_cog_position(dim, above, true, across))
-        .unwrap_or(false)
-        .then_some((above, across))
+    view::valid_cog_position(lv, above, true, across).then_some((above, across))
 }
 
 /// The cog helpers: where a cog item clicked on the cog at `pos` goes, placed there.
@@ -323,77 +315,57 @@ fn cog_helper(
 
 /// Where a cog item (`large` or small) clicked at `point` on the cog at `pos` goes, and its axis.
 fn cog_target(
-    lv: &ServerLevel<'_>,
+    lv: &dyn View,
     large: bool,
     pos: [i32; 3],
     point: [f64; 3],
 ) -> Option<([i32; 3], Axis)> {
-    let dim = lv.dim;
-    let (cog_large, axis) = with_world(|w| w.cog_at(dim, pos)).flatten()?;
+    let (cog_large, axis) = view::cog_at(lv, pos)?;
     let local = [0, 1, 2].map(|i| point[i] - f64::from(pos[i]));
-    with_world(|w| {
-        place::cog_helper(
-            large,
-            pos,
-            place::ClickedCog {
-                large: cog_large,
-                axis,
-            },
-            local,
-            |p, l, a| w.valid_cog_position(dim, p, l, a),
-            |p| lv.free(p),
-        )
-    })
-    .flatten()
+    place::cog_helper(
+        large,
+        pos,
+        place::ClickedCog {
+            large: cog_large,
+            axis,
+        },
+        local,
+        |p, l, a| view::valid_cog_position(lv, p, l, a),
+        |p| lv.free(p),
+    )
 }
 
 /// Where a shaft or cog item clicked at `point` on the shaft along `axis` at `pos` goes.
-fn pole_target(
-    lv: &ServerLevel<'_>,
-    pos: [i32; 3],
-    point: [f64; 3],
-    axis: Axis,
-) -> Option<[i32; 3]> {
-    let dim = lv.dim;
+fn pole_target(lv: &dyn View, pos: [i32; 3], point: [f64; 3], axis: Axis) -> Option<[i32; 3]> {
     let hit = [0, 1, 2].map(|i| point[i] - f64::from(pos[i]) - 0.5);
-    with_world(|w| {
-        place::pole_helper(
-            pos,
-            axis,
-            hit,
-            // `PoleHelper.matchesAxis`: an `AbstractSimpleShaftBlock` (shaft, cog, large cog) or
-            // a powered shaft along the axis; the line runs on through cogs.
-            |p| {
-                w.state_at(dim, p)
-                    .and_then(|s| w.table.get(s))
-                    .is_some_and(|(b, i)| {
-                        matches!(
-                            b,
-                            Block::Shaft
-                                | Block::PoweredShaft
-                                | Block::Cogwheel
-                                | Block::LargeCogwheel
-                        ) && i.axis == Some(axis)
-                    })
-            },
-            |p| lv.free(p),
-        )
-    })
-    .flatten()
+    place::pole_helper(
+        pos,
+        axis,
+        hit,
+        // `PoleHelper.matchesAxis`: an `AbstractSimpleShaftBlock` (shaft, cog, large cog) or
+        // a powered shaft along the axis; the line runs on through cogs.
+        |p| {
+            lv.info(p).is_some_and(|(b, i)| {
+                matches!(
+                    b,
+                    Block::Shaft | Block::PoweredShaft | Block::Cogwheel | Block::LargeCogwheel
+                ) && i.axis == Some(axis)
+            })
+        },
+        |p| lv.free(p),
+    )
 }
 
 /// The shaft and cog helpers' target (`PlacementClient`'s indicator): where `item` clicked at
 /// `point` on the block at `pos` would go, as `use_item_on` places it, and the axis it takes
 /// (the offset's transform, for its ghost).
 pub(crate) fn helper_target(
-    lv: &ServerLevel<'_>,
+    lv: &dyn View,
     pos: [i32; 3],
     point: [f64; 3],
     item: &str,
 ) -> Option<crate::glue::interaction::HelperTarget> {
-    let state = lv.block_state(pos)?;
-    let (block, info) =
-        with_world(|w| w.table.get(states::id(state)?).map(|(b, i)| (b, *i))).flatten()?;
+    let (block, info) = lv.info(pos)?;
     if item == "create:mechanical_press" {
         let at = press_target(lv, pos)?;
         return Some((at, vec![("facing", "north".to_owned())]));

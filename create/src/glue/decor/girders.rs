@@ -14,20 +14,23 @@ use mod_api::{BlockShapeKind, BlockState, SupportType};
 
 /// What a girder at `pos` reads of the block on side `d` (`GirderBlock.updateState`,
 /// `updateVerticalProperty`, `isConnected`).
-pub(super) fn side(lv: &ServerLevel<'_>, pos: [i32; 3], d: Dir) -> Side {
+pub(super) fn side(lv: &dyn crate::glue::view::View, pos: [i32; 3], d: Dir) -> Side {
     let p = add(pos, d);
     let Some(state) = lv.block_state(p) else {
         return Side::default();
     };
-    let host = &*lv.host;
+    let host = lv.view_host();
     let text = super::state_text(host, state);
     let (name, props) = states::split(&text);
     let get = |k: &str| props.iter().find(|(a, _)| *a == k).map(|(_, v)| *v);
     let empty = lv
-        .level
+        .view_level()
         .block_shape(host, state, p, BlockShapeKind::Collision)
         .is_none_or(|s| s.is_empty());
-    let bracket = with(lv.dim, |x| x.brackets.get(&p).copied()).is_some_and(|b| b.facing == d);
+    let bracket = lv
+        .server_dim()
+        .and_then(|dim| with(dim, |x| x.brackets.get(&p).copied()))
+        .is_some_and(|b| b.facing == d);
     let placard_toward = name == "create:placard"
         && get("facing")
             .and_then(super::dir_named)
@@ -64,7 +67,7 @@ pub(super) fn side(lv: &ServerLevel<'_>, pos: [i32; 3], d: Dir) -> Side {
         toward: bracket || placard_toward || nixie_toward,
         holds,
         full_face: lv
-            .level
+            .view_level()
             .block_face_sturdy(host, p, face_of(d.opposite()), SupportType::Full)
             == Some(true),
         empty,
@@ -75,7 +78,7 @@ pub(super) fn side(lv: &ServerLevel<'_>, pos: [i32; 3], d: Dir) -> Side {
 
 /// A girdable track (`create:track`) above beside `pos` across `d`'s axis, running along it
 /// (`TrackShape.XO` / `ZO`).
-pub(super) fn track_beside(lv: &ServerLevel<'_>, pos: [i32; 3], d: Dir) -> bool {
+pub(super) fn track_beside(lv: &dyn crate::glue::view::View, pos: [i32; 3], d: Dir) -> bool {
     let axis = d.axis();
     if axis == Axis::Y {
         return false;
@@ -88,8 +91,8 @@ pub(super) fn track_beside(lv: &ServerLevel<'_>, pos: [i32; 3], d: Dir) -> bool 
             Dir::from_axis(across, positive),
         );
         lv.block_state(p).is_some_and(|s| {
-            s.block().name(&*lv.host) == "create:track"
-                && prop(&*lv.host, s, "shape").as_deref() == Some(want)
+            s.block().name(lv.view_host()) == "create:track"
+                && prop(lv.view_host(), s, "shape").as_deref() == Some(want)
         })
     })
 }
@@ -315,8 +318,8 @@ pub(super) fn unencase(lv: &mut ServerLevel<'_>, player: mod_api::PlayerRef, pos
 /// `GirderPlacementHelper.canExtendToward`: a line of girders goes on toward `side` through a
 /// girder along that way (both ways for a cross, up and down for a post) and a girder encased
 /// shaft across its shaft, never up or down.
-fn can_extend_toward(lv: &ServerLevel<'_>, pos: [i32; 3], side: Dir) -> bool {
-    let Some((block, info)) = block_of(lv.block(pos)) else {
+fn can_extend_toward(lv: &dyn crate::glue::view::View, pos: [i32; 3], side: Dir) -> bool {
+    let Some((block, info)) = lv.info(pos) else {
         return false;
     };
     let axis = side.axis();
@@ -325,7 +328,7 @@ fn can_extend_toward(lv: &ServerLevel<'_>, pos: [i32; 3], side: Dir) -> bool {
             let Some(state) = lv.block_state(pos) else {
                 return false;
             };
-            let host = &*lv.host;
+            let host = lv.view_host();
             let x = prop(host, state, "x").as_deref() == Some("true");
             let z = prop(host, state, "z").as_deref() == Some("true");
             match (x, z) {
@@ -377,7 +380,7 @@ pub(super) fn helper(
 /// `GirderPlacementHelper.getOffset`: where a girder item clicked at `point` on the girder at
 /// `pos` goes, and the way it extends.
 fn target(
-    lv: &ServerLevel<'_>,
+    lv: &dyn crate::glue::view::View,
     player: mod_api::PlayerRef,
     pos: [i32; 3],
     point: [f64; 3],
@@ -406,14 +409,14 @@ fn target(
 /// The girder helper's target for the indicator: a girder item on a girder, and the state it
 /// takes there (`withAxis`, then `updateFromNeighbourShapes`), for its ghost.
 pub(crate) fn helper_target(
-    lv: &ServerLevel<'_>,
+    lv: &dyn crate::glue::view::View,
     player: mod_api::PlayerRef,
     pos: [i32; 3],
     point: [f64; 3],
     item: &str,
 ) -> Option<crate::glue::interaction::HelperTarget> {
     if item != "create:metal_girder"
-        || block_of(lv.block(pos)).map(|b| b.0) != Some(Block::MetalGirder)
+        || lv.info(pos).map(|b| b.0) != Some(Block::MetalGirder)
     {
         return None;
     }

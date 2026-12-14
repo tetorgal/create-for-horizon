@@ -89,22 +89,22 @@ impl mod_api::BlockPart for Ladder {
 
 /// Whether the ladder `state` holds at `pos`: a sturdy wall behind (`LadderBlock.canSurvive`), or
 /// the same ladder facing the same way above.
-fn holds(lv: &ServerLevel<'_>, pos: [i32; 3], state: BlockState, facing: Dir) -> bool {
+fn holds(lv: &dyn crate::glue::view::View, pos: [i32; 3], state: BlockState, facing: Dir) -> bool {
     let behind = add(pos, facing.opposite());
     let wall =
-        lv.level
-            .block_face_sturdy(&*lv.host, behind, super::face_of(facing), SupportType::Full)
+        lv.view_level()
+            .block_face_sturdy(lv.view_host(), behind, super::face_of(facing), SupportType::Full)
             == Some(true);
     let above = [pos[0], pos[1] + 1, pos[2]];
     wall || lv.block_state(above).is_some_and(|up| {
         up.block() == state.block()
-            && prop(&*lv.host, up, "facing").and_then(|f| dir_named(&f)) == Some(facing)
+            && prop(lv.view_host(), up, "facing").and_then(|f| dir_named(&f)) == Some(facing)
     })
 }
 
 /// Whether the player holds an extendo grip (`singleRangeAttributeModifier`).
-pub(super) fn gripping(lv: &ServerLevel<'_>, player: PlayerRef) -> bool {
-    let host = &*lv.host;
+pub(super) fn gripping(lv: &dyn crate::glue::view::View, player: PlayerRef) -> bool {
+    let host = lv.view_host();
     host.living(player.entity()).is_some_and(|l| {
         [Hand::Main, Hand::Off].into_iter().any(|h| {
             l.hand_item(host, h)
@@ -145,12 +145,12 @@ fn extend(
 /// `MetalLadderBlock.PlacementHelper.getOffset`: where a ladder goes past the line from the
 /// clicked one at `pos` (`state`), and its facing.
 fn target(
-    lv: &ServerLevel<'_>,
+    lv: &dyn crate::glue::view::View,
     player: PlayerRef,
     pos: [i32; 3],
     state: BlockState,
 ) -> Option<([i32; 3], Dir)> {
-    let pitch = player.entity().rotation(&*lv.host).map_or(0.0, |r| r[1]);
+    let pitch = player.entity().rotation(lv.view_host()).map_or(0.0, |r| r[1]);
     let dir = if pitch < 0.0 { Dir::Up } else { Dir::Down };
     let mut range = create_engine::place::PLACEMENT_ASSIST_RANGE;
     if gripping(lv, player) {
@@ -168,7 +168,7 @@ fn target(
     if ladders >= range {
         return None;
     }
-    let facing = prop(&*lv.host, state, "facing").and_then(|f| dir_named(&f))?;
+    let facing = prop(lv.view_host(), state, "facing").and_then(|f| dir_named(&f))?;
     // `state.canSurvive(world, newPos)`: the clicked ladder's rule at the new place.
     if !holds(lv, at, state, facing) || !lv.free(at) {
         return None;
@@ -179,13 +179,13 @@ fn target(
 /// The ladder helper's target for the indicator: a metal ladder item on a metal ladder
 /// (`matchesItem`: the held block is one, `matchesState`: the clicked one is).
 pub(crate) fn helper_target(
-    lv: &ServerLevel<'_>,
+    lv: &dyn crate::glue::view::View,
     player: PlayerRef,
     pos: [i32; 3],
     item: mod_api::ItemKey,
 ) -> Option<crate::glue::interaction::HelperTarget> {
-    let held = lv.host.item_block(item)?;
-    let base = lv.host.block_state_default(held)?;
+    let held = lv.view_host().item_block(item)?;
+    let base = lv.view_host().block_state_default(held)?;
     if !states::id(base).is_some_and(is_ladder) || !is_ladder(lv.block(pos)) {
         return None;
     }
