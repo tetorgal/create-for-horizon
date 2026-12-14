@@ -211,6 +211,19 @@ thread_local! {
     static FITS: Cell<bool> = const { Cell::new(true) };
 }
 
+/// The client's word that it refused a large wheel's click: the server shows the reason.
+pub(super) const WHEEL_REFUSED: &str = "create:large_wheel_refused";
+
+/// Whether the client refuses this click outright: a large wheel held over a ghost that doesn't
+/// fit. Refusing here keeps the client from predicting the placement and showing the stack used
+/// up until the server's resync (the server refuses it too, `LargeWheelItem`).
+pub(super) fn refuses_wheel(held: Option<&str>) -> bool {
+    held == Some("create:large_water_wheel")
+        && TARGET.get().is_some()
+        && !FITS.get()
+        && GHOST.with_borrow(|g| g.starts_with("create:large_water_wheel"))
+}
+
 pub(super) fn reset() {
     TARGET.set(None);
     LAST.set(None);
