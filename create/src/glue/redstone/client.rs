@@ -6,6 +6,7 @@
 
 use super::pose;
 use super::ticks::CUCKOO_CHANNEL;
+use crate::glue::ponder::posed::posed;
 use crate::glue::{client_table, kinetics, models, states};
 use create_engine::Block;
 use create_engine::cuckoo::{self, Animation};
@@ -344,15 +345,15 @@ impl crate::glue::Renders for RedstoneEntity {
         let Some(id) = states::id(event.state) else {
             return;
         };
-        let Some((block, facing)) =
-            client_table(host, |t| t.get(id).map(|(b, i)| (b, i.facing))).flatten()
+        let Some((block, facing, face)) =
+            client_table(host, |t| t.get(id).map(|(b, i)| (b, i.facing, i.face))).flatten()
         else {
             return;
         };
         let pos = event.pos;
         match block {
-            Block::RedstoneLink => draw_link(host, event.draw, pos),
-            Block::AnalogLever => draw_lever(host, event.draw, pos),
+            Block::RedstoneLink => draw_link(host, event.draw, pos, facing),
+            Block::AnalogLever => draw_lever(host, event.draw, pos, face.zip(facing)),
             Block::PulseRepeater | Block::PulseExtender | Block::PulseTimer => {
                 draw_diode_indicator(host, event.draw, block, &event.entity.nbt);
             }
@@ -394,8 +395,20 @@ fn draw_part(draw: &mut dyn BlockEntityDrawContext, name: &str) {
 }
 
 /// `LinkRenderer`: each slot's item drawn in it.
-fn draw_link(host: &dyn ClientHost, draw: &mut dyn BlockEntityDrawContext, pos: [i32; 3]) {
-    let Some((facing, key)) = CLIENT.with_borrow(|c| c.links.get(&pos).cloned()) else {
+fn draw_link(
+    host: &dyn ClientHost,
+    draw: &mut dyn BlockEntityDrawContext,
+    pos: [i32; 3],
+    facing: Option<Dir>,
+) {
+    let known = match posed() {
+        Some(scene) => {
+            let [first, last] = scene.link.clone();
+            facing.map(|f| (f, (first, last)))
+        }
+        None => CLIENT.with_borrow(|c| c.links.get(&pos).cloned()),
+    };
+    let Some((facing, key)) = known else {
         return;
     };
     for (i, (first, item)) in [(true, &key.0), (false, &key.1)].into_iter().enumerate() {
@@ -448,13 +461,22 @@ fn draw_diode_indicator(
 
 /// `AnalogLeverRenderer`: the handle turned by the lever's (chased) state, and the indicator
 /// (`AllPartialModels.ANALOG_LEVER_INDICATOR`) from dark to bright red with it.
-fn draw_lever(host: &dyn ClientHost, draw: &mut dyn BlockEntityDrawContext, pos: [i32; 3]) {
+fn draw_lever(
+    host: &dyn ClientHost,
+    draw: &mut dyn BlockEntityDrawContext,
+    pos: [i32; 3],
+    placed: Option<(Face, Dir)>,
+) {
     let partial = draw.partial();
-    let Some((state, face, facing)) = CLIENT.with_borrow(|c| {
-        let (_, face, facing) = c.levers.get(&pos).copied()?;
-        let (last, now) = c.lever_shown.get(&pos).copied().unwrap_or_default();
-        Some((last + (now - last) * partial, face, facing))
-    }) else {
+    let known = match posed() {
+        Some(scene) => placed.map(|(face, facing)| (scene.lever, face, facing)),
+        None => CLIENT.with_borrow(|c| {
+            let (_, face, facing) = c.levers.get(&pos).copied()?;
+            let (last, now) = c.lever_shown.get(&pos).copied().unwrap_or_default();
+            Some((last + (now - last) * partial, face, facing))
+        }),
+    };
+    let Some((state, face, facing)) = known else {
         return;
     };
     draw.push();

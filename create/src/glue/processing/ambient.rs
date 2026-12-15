@@ -359,7 +359,7 @@ fn spill(host: &mut dyn ClientHost, pos: [i32; 3], speed: f32, o: &ParticleOptio
 
 /// `FluidFX.getFluidParticle`: a crumb of the fluid's still sprite in 0.8 of its tint
 /// (`FluidStackParticle`), as the pipes draw it.
-fn fluid_particle(fluid: Fluid) -> Option<ParticleOptions> {
+pub(crate) fn fluid_particle(fluid: Fluid) -> Option<ParticleOptions> {
     let keys = KEYS.get()?;
     let tint = match fluid {
         Fluid::Water => 0x3F_76E4,
@@ -367,7 +367,15 @@ fn fluid_particle(fluid: Fluid) -> Option<ParticleOptions> {
         _ => 0xFF_FFFF,
     };
     let [r, g, b] = [16, 8, 0].map(|s| 0.8 * ((tint >> s) & 0xFF) as f32 / 255.0);
-    let sprite = match fluid {
+    let sprite = still_sprite(fluid);
+    let mut options = ParticleOptions::item(keys.item, vec![sprite.into()]);
+    options.color = [r, g, b, 1.0];
+    Some(options)
+}
+
+/// A fluid's still texture.
+pub(crate) fn still_sprite(fluid: Fluid) -> &'static str {
+    match fluid {
         Fluid::Water => "block/water_still",
         Fluid::Lava => "block/lava_still",
         Fluid::Honey => "create:block/fluid/honey_still",
@@ -375,10 +383,7 @@ fn fluid_particle(fluid: Fluid) -> Option<ParticleOptions> {
         Fluid::Milk => "create:block/fluid/milk_still",
         Fluid::Tea => "create:block/fluid/tea_still",
         Fluid::Potion(_) => "create:block/fluid/potion_still",
-    };
-    let mut options = ParticleOptions::item(keys.item, vec![sprite.into()]);
-    options.color = [r, g, b, 1.0];
-    Some(options)
+    }
 }
 
 /// What a millstone's or controller's data says it holds (`I`), and whether it waits (`F`).

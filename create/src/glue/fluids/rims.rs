@@ -10,6 +10,7 @@ use super::pipes::pipe_sides_at;
 use create_engine::Block;
 use create_engine::fluids::{self, Piped, Rim, RimPiece};
 use create_engine::kinetics::Dir;
+use create_engine::parts::StateInfo;
 use create_engine::steam::Face;
 use mod_api::{Compound, Tag};
 use std::cell::RefCell;
@@ -37,16 +38,21 @@ pub(super) fn reset() {
 
 /// What the block at `p` is to a pipe's pieces.
 fn piped(lv: &ServerLevel<'_>, p: [i32; 3]) -> Piped {
+    piped_as(info_at(lv, p), || pipe_sides_at(lv, p))
+}
+
+/// What a Create block (by its facts) is to a pipe's pieces; `sides`: an open pipe's sides.
+fn piped_as(found: Option<(Block, StateInfo)>, sides: impl FnOnce() -> u8) -> Piped {
     let other = |fluid, hose| Piped::Other { fluid, hose };
-    let Some((block, info)) = info_at(lv, p) else {
+    let Some((block, info)) = found else {
         return other(false, false);
     };
     let axis = |a: Option<create_engine::kinetics::Axis>, f: fn(_) -> Piped| {
         a.map_or(other(false, false), f)
     };
     match block {
-        Block::FluidPipe => Piped::Pipe(pipe_sides_at(lv, p)),
-        Block::EncasedFluidPipe => Piped::Encased(pipe_sides_at(lv, p)),
+        Block::FluidPipe => Piped::Pipe(sides()),
+        Block::EncasedFluidPipe => Piped::Encased(sides()),
         Block::GlassFluidPipe => axis(info.axis, Piped::Glass),
         Block::SmartFluidPipe => axis(
             info.facing
@@ -91,22 +97,49 @@ pub(super) fn tick(lv: &mut ServerLevel<'_>) {
         if !own.draws_rims() {
             continue;
         }
-        let mut v: Vec<i32> = Dir::ALL
-            .into_iter()
-            .map(|d| {
-                let r = fluids::rim(own, d, piped(lv, super::offset(pos, d)));
-                Rim::ALL.iter().position(|x| *x == r).unwrap_or(0) as i32
-            })
-            .collect();
-        v.push(i32::from(
-            matches!(own, Piped::Pipe(s) if fluids::draws_casing(s)),
-        ));
+        let v = pieces(own, |d| piped(lv, super::offset(pos, d)));
         let Some(entity) = lv.host.block_entity(lv.level, pos) else {
             continue;
         };
         let data = Compound::from([(RIMS.into(), Tag::IntArray(v))]);
         let _ = entity.merge_data(&mut *lv.host, data);
     }
+}
+
+fn pieces(own: Piped, beside: impl Fn(Dir) -> Piped) -> Vec<i32> {
+    let mut v: Vec<i32> = Dir::ALL
+        .into_iter()
+        .map(|d| {
+            let r = fluids::rim(own, d, beside(d));
+            Rim::ALL.iter().position(|x| *x == r).unwrap_or(0) as i32
+        })
+        .collect();
+    v.push(i32::from(
+        matches!(own, Piped::Pipe(s) if fluids::draws_casing(s)),
+    ));
+    v
+}
+
+/// The pieces (`RIMS`) of the pipe at `pos` among the blocks `at` gives (a Ponder scene's).
+pub(crate) fn scene_pieces(
+    host: &dyn mod_api::ClientHost,
+    pos: [i32; 3],
+    at: impl Fn([i32; 3]) -> Option<mod_api::BlockState>,
+) -> Option<Vec<i32>> {
+    let piped = |p| {
+        let state = at(p);
+        let found = state.and_then(crate::glue::states::id).and_then(|id| {
+            crate::glue::client_table(host, |t| t.get(id).map(|(b, i)| (b, *i))).flatten()
+        });
+        piped_as(found, || {
+            state.map_or(0, |s| {
+                super::pipes::open_sides(&mod_api::HostBlockStates::block_states(host), s)
+            })
+        })
+    };
+    let own = piped(pos);
+    own.draws_rims()
+        .then(|| pieces(own, |d| piped(super::offset(pos, d))))
 }
 
 /// Draws the pieces a pipe's block entity data shows (`PipeAttachmentModel.addQuads`), kept

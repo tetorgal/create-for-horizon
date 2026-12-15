@@ -178,7 +178,7 @@ pub(super) fn panel(host: &dyn ClientHost, pp: PanelPos) -> Option<Shown> {
 
 /// The face and facing of the gauge at `pos` on this client.
 pub(super) fn orientation(host: &dyn ClientHost, pos: [i32; 3]) -> Option<(Face, Dir)> {
-    let state = host.level(host.dimension())?.block_state(host, pos)?;
+    let state = crate::glue::ponder::posed::block_at(host, pos)?;
     let id = states::id(state)?;
     super::super::client_table(host, |t| {
         let (b, i) = t.get(id)?;
@@ -503,6 +503,9 @@ pub(super) fn tick(host: &mut dyn ClientHost) {
 
 /// The glow of a panel's bulb this frame.
 fn glow(pp: PanelPos, p: &Shown, t: f32) -> f32 {
+    if let Some(scene) = crate::glue::ponder::posed::posed() {
+        return scene.bulbs[usize::from(pp.1 & 3)];
+    }
     CLIENT.with_borrow_mut(|c| {
         let e = c.bulbs.entry(pp).or_insert_with(|| {
             let v = if p.powered || p.satisfied { 1.0 } else { 0.0 };
@@ -674,10 +677,7 @@ fn blocked(host: &dyn ClientHost, at: [f64; 3]) -> bool {
             (0..3).all(|i| local[i] > x[i] - 1.0 / 128.0 && local[i] < x[i + 3] + 1.0 / 128.0)
         });
     }
-    let Some(level) = host.level(host.dimension()) else {
-        return false;
-    };
-    let Some(state) = level.block_state(host, b) else {
+    let Some(state) = crate::glue::ponder::posed::block_at(host, b) else {
         return false;
     };
     let local = [0, 1, 2].map(|i| at[i] - f64::from(b[i]));
@@ -763,9 +763,7 @@ fn draw_link_path(
         blocked(host, [0, 1, 2].map(|i| origin[i] + o[i]))
     });
     // The link's block as this client sees it: a redstone link listens while a receiver.
-    let redstone = host
-        .level(host.dimension())
-        .and_then(|l| l.block_state(host, link.from.0))
+    let redstone = crate::glue::ponder::posed::block_at(host, link.from.0)
         .and_then(states::id)
         .and_then(|id| {
             crate::glue::client_table(host, |t| {

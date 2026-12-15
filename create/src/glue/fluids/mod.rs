@@ -58,7 +58,7 @@ pub(crate) use open_end::drink_potion;
 pub(crate) mod pipes;
 mod place;
 pub(crate) mod plumbing;
-mod rims;
+pub(crate) mod rims;
 mod saved;
 mod spouted;
 

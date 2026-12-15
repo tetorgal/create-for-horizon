@@ -45,14 +45,14 @@
 //! (`burner_draw::draw_moving`): its blaze faces its front rather than the nearest player.
 
 mod air;
-mod ambient;
+pub(crate) mod ambient;
 mod application;
 pub(crate) mod basin;
 pub(crate) mod burner_draw;
 mod carried;
 pub(crate) mod client;
 mod containers;
-mod crafter;
+pub(crate) mod crafter;
 mod crusher;
 mod deployer;
 mod fan;
@@ -66,7 +66,7 @@ mod persist;
 mod press;
 pub mod recipes;
 pub(crate) mod saw;
-mod spoutput;
+pub(crate) mod spoutput;
 pub(crate) mod stacks;
 pub(crate) use stacks::item_tagged;
 pub(crate) mod toolbelt;

@@ -9,6 +9,7 @@ use super::BELT_COLOR;
 use super::items::stack_of;
 use crate::glue::Renders as _;
 use crate::glue::names::Named as _;
+use crate::glue::ponder::posed::{Posed, block_at, posed};
 use create_engine::Block;
 use create_engine::arm;
 use create_engine::belt;
@@ -693,10 +694,12 @@ fn draw_flaps(
     pivot: [f32; 3],
 ) {
     let t = draw.partial();
-    let f = CLIENT.with_borrow(|c| {
-        c.flaps
-            .get(&(pos, key))
-            .map_or(0.0, |(prev, now)| prev + (now - prev) * t)
+    let f = posed().map(|scene| scene.flap).unwrap_or_else(|| {
+        CLIENT.with_borrow(|c| {
+            c.flaps
+                .get(&(pos, key))
+                .map_or(0.0, |(prev, now)| prev + (now - prev) * t)
+        })
     });
     // AngleHelper.horizontalAngle of the side's opposite.
     let o = side.opposite();
@@ -764,14 +767,12 @@ fn draw_block_flaps(
             let (Some(axis), Some(shape)) = (info.axis, info.tunnel) else {
                 return;
             };
-            let level = host.level(host.dimension());
             for side in create_engine::tunnel::sides(axis, shape) {
                 // A flap might be hidden: by a tunnel next to it, or an extended belt funnel
                 // facing it.
                 let o = side.offset();
                 let next = [pos[0] + o[0], pos[1], pos[2] + o[2]];
-                let hidden = level
-                    .and_then(|l| l.block_state(host, next))
+                let hidden = block_at(host, next)
                     .and_then(|s| table_info(host, s))
                     .is_some_and(|(b, i)| match b {
                         Block::AndesiteTunnel | Block::BrassTunnel => true,
@@ -1307,7 +1308,10 @@ impl crate::glue::Renders for LogisticsEntity {
                     draw_ejector(draw, host, pos, facing, partial_tick);
                 }
             }
-            Block::MechanicalArm => draw_arm(draw, host, pos, partial_tick),
+            Block::MechanicalArm => match posed() {
+                Some(scene) => draw_scene_arm(draw, host, event.state, pos, &scene),
+                None => draw_arm(draw, host, pos, partial_tick),
+            },
             _ => {}
         }
     }
@@ -1779,6 +1783,32 @@ fn draw_arm(draw: &mut dyn BlockEntityDrawContext, host: &dyn ClientHost, pos: [
     draw_arm_shown(draw, host, pos, &s, progress, speed, t);
 }
 
+/// The arm a Ponder scene poses.
+fn draw_scene_arm(
+    draw: &mut dyn BlockEntityDrawContext,
+    host: &dyn ClientHost,
+    state: mod_api::BlockState,
+    pos: [i32; 3],
+    scene: &Posed,
+) {
+    let states = mod_api::HostBlockStates::block_states(host);
+    let ceiling = state.property(&states, "ceiling").ok().flatten();
+    let shown = arm::Shown {
+        pos,
+        gone: false,
+        ceiling: ceiling == Some("true"),
+        goggles: false,
+        phase: arm::Phase::default(),
+        progress: 1.0,
+        from: None,
+        to: scene.arm,
+        from_base: 0.0,
+        held: scene.held.clone(),
+        points: Vec::new(),
+    };
+    draw_arm_shown(draw, host, pos, &shown, 1.0, 0.0, 0.0);
+}
+
 /// `ArmRenderer` for an arm as `s` shows it at `progress`, turning at `speed` (a dancing one
 /// sways only while it turns).
 fn draw_arm_shown(
@@ -1867,6 +1897,32 @@ fn draw_arm_shown(
 /// Draws an ejector's plate (`EjectorRenderer.applyLidAngle`: turned to its facing, swung about
 /// its hinge by `lid × 70°`) and its stacks in flight along the arc, tumbling
 /// (`rotateXDegrees(time × 40)`) about the axis across its facing.
+fn unit(axis: u8) -> [f32; 3] {
+    match axis {
+        0 => [1.0, 0.0, 0.0],
+        1 => [0.0, 1.0, 0.0],
+        _ => [0.0, 0.0, 1.0],
+    }
+}
+
+fn draw_ejector_lid(draw: &mut dyn BlockEntityDrawContext, facing: Dir, lid: f32) {
+    let centre = Vec3::new(0.5, 0.5, 0.5);
+    let turn = ejector::horizontal_angle(facing);
+    let (axis, sign, hinge) = ejector::lid_hinge(facing);
+    let hinge = Vec3::new(hinge[0], hinge[1], hinge[2]);
+    let plate = Mat4::from_translation(centre - hinge)
+        * Mat4::from_translation(centre)
+        * Mat4::from_rotation_y((180.0 + turn).to_radians())
+        * Mat4::from_translation(-centre);
+    let off = hinge - centre;
+    draw.push();
+    draw.translate([off.x, off.y, off.z]);
+    draw.rotate_about(unit(axis), sign * lid * 70.0, CENTRE);
+    pose(draw, plate);
+    partial(draw, "part_ejector_top");
+    draw.pop();
+}
+
 fn draw_ejector(
     draw: &mut dyn BlockEntityDrawContext,
     host: &dyn Host,
@@ -1874,6 +1930,10 @@ fn draw_ejector(
     facing: Dir,
     t: f32,
 ) {
+    if let Some(scene) = posed() {
+        draw_ejector_lid(draw, facing, scene.lid);
+        return;
+    }
     let Some((s, ticks)) = CLIENT.with_borrow(|c| {
         c.ejectors.get(&pos).map(|e| {
             let shown = ejector::Shown {
@@ -1885,32 +1945,15 @@ fn draw_ejector(
     }) else {
         return;
     };
-    let centre = Vec3::new(0.5, 0.5, 0.5);
-    let turn = ejector::horizontal_angle(facing);
-    let (axis, sign, hinge) = ejector::lid_hinge(facing);
-    let hinge = Vec3::new(hinge[0], hinge[1], hinge[2]);
-    let axis_of = |i: u8| match i {
-        0 => [1.0, 0.0, 0.0],
-        1 => [0.0, 1.0, 0.0],
-        _ => [0.0, 0.0, 1.0],
-    };
     // Winding back toward closed at `wind_up` a tick.
     let lid = if s.state == ejector::State::Retracting && s.lid > 0.0 {
         (s.lid - s.wind_up * t).max(0.0)
     } else {
         s.lid
     };
-    let plate = Mat4::from_translation(centre - hinge)
-        * Mat4::from_translation(centre)
-        * Mat4::from_rotation_y((180.0 + turn).to_radians())
-        * Mat4::from_translation(-centre);
-    let off = hinge - centre;
-    draw.push();
-    draw.translate([off.x, off.y, off.z]);
-    draw.rotate_about(axis_of(axis), sign * lid * 70.0, CENTRE);
-    pose(draw, plate);
-    partial(draw, "part_ejector_top");
-    draw.pop();
+    draw_ejector_lid(draw, facing, lid);
+    let centre = Vec3::new(0.5, 0.5, 0.5);
+    let turn = ejector::horizontal_angle(facing);
     // Stacks in flight.
     let launcher = ejector::Launcher::new(s.h, s.v);
     let max = s.max_time();
@@ -1941,7 +1984,7 @@ fn draw_ejector(
         let off = rel + item_offset - centre;
         draw.push();
         draw.translate([off.x, off.y, off.z]);
-        draw.rotate_about(axis_of(tumble), tsign * time * 40.0, CENTRE);
+        draw.rotate_about(unit(tumble), tsign * time * 40.0, CENTRE);
         pose(draw, m);
         item(draw, host, id);
         draw.pop();

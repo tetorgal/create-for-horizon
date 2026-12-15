@@ -52,7 +52,25 @@ DYED = {
     "PACKAGE_POSTBOXES": "postbox",
     "TABLE_CLOTHS": "table_cloth",
     "SEATS": "seat",
+    "NIXIE_TUBES": "nixie_tube",
+    "DYED_SAILS": "sail",
 }
+
+
+# `FactoryGaugeScenes`' own helpers: the verb of a `panel` row, and the value the helper sets if it isn't given one.
+PANEL_HELPERS = {
+    "setPanelItem": ("item", None),
+    "setPanelPowered": ("powered", None),
+    "setPanelVisible": ("visible", None),
+    "setPanelPassive": ("count", 0),
+    "setPanelSatisfied": ("count", 1),
+    "setPanelNotSatisfied": ("count", 2),
+    "flash": ("flash", None),
+    "removePanelConnections": ("clear", None),
+    "addPanelConnection": ("join", None),
+    "setArrowMode": ("bend", None),
+}
+PANEL_SLOTS = ["top_left", "top_right", "bottom_left", "bottom_right"]
 
 
 class Registry:
@@ -581,6 +599,15 @@ class Storyboard:
         if target_text == "util" and name in {"select", "grid", "vector"}:
             return ("service", name)
 
+        if target is None and name in PANEL_HELPERS and len(values) >= 3 and numbers(values[1], 3):
+            verb, constant = PANEL_HELPERS[name]
+            given = values[3:] if constant is None else [constant]
+            if verb == "item":
+                given = [given[0][1] if isinstance(given[0], tuple) else ""]
+            # `join` and `bend` name the other panel by its position and slot.
+            given = [PANEL_SLOTS.index(v) if v in PANEL_SLOTS else v for v in given]
+            self.emit("panel", verb, list(values[1]), PANEL_SLOTS.index(values[2]), *given)
+            return UNKNOWN
         if target is None and name in self.helpers and self.depth < 8:
             method = self.helpers[name]
             params = field(method, "parameters").named_children
@@ -702,6 +729,9 @@ class Storyboard:
             if value[0] == "old" and name == "getOpposite" and not values and value[2] == 0:
                 return ("opposite", value[1])
             if value[0] == "id":
+                # `AllBlocks.NIXIE_TUBES.get(DyeColor.BLUE)`.
+                if name == "get" and len(values) == 1 and values[0] in COLORS and (dyed := DYED.get(target_text.split(".")[-1])):
+                    return ("id", f"create:{values[0]}_{dyed}", value[2])
                 if name in {"getDefaultState", "defaultBlockState", "get", "asStack", "asItem", "copy", "copyWithCount"}:
                     return value
                 # `FluidPipeBlock.getAxisState(axis)`: open on both sides along the axis and shut on the others.
@@ -1352,8 +1382,8 @@ class Storyboard:
                 if entries:
                     self.emit("nbt", positions, entries)
                     return UNKNOWN
-                # A Factory Gauge's panel (item, bulb, power, count, links to other panels): the port's gauge draws the arrows
-                # between panels and nothing of the panel itself, and a scene has no panel positions to draw arrows from.
+                # A Factory Gauge's panels are changed through `PANEL_HELPERS`; what is left here sets an item on a panel
+                # that isn't there.
                 if text(args[1]) == "FactoryPanelBlockEntity.class":
                     self.inert["world.modifyBlockEntity (factory panel)"] += 1
                     return UNKNOWN

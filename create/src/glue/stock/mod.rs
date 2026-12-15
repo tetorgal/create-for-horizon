@@ -22,7 +22,7 @@
 
 #[allow(unused_imports)] use mod_api::RandomSource as _;
 mod categories;
-mod gauge;
+pub(crate) mod gauge;
 pub(crate) mod gauge_client;
 mod gauge_screen;
 pub(crate) mod keeper;

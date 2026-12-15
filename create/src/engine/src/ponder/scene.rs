@@ -5,6 +5,8 @@
 
 use super::catalog::Entry;
 use super::json::Json;
+use super::machines::{self, ArmOrder, ArmPose, ArmRun, Craft, CrafterView, Level, Pour};
+use crate::arm::Angles;
 use crate::belt::{self, Segment};
 use crate::press;
 use crate::schematic::{Nbt, PaletteState, Structure};
@@ -44,6 +46,13 @@ enum Event {
     Press(Vec<Pos>, press::Mode),
     Animate(Pos, f32, f32),
     Flap(Pos, bool),
+    Arm(Pos, ArmOrder, Option<Angles>),
+    Pour(Vec<Pos>, Pour),
+    Craft(Vec<Pos>, Craft),
+    Board(Vec<Pos>, usize, BoardEdit),
+    Panel(PanelAt, PanelEdit),
+    Destroy(Pos),
+    Pulse(Vec<Pos>),
     Crack(Pos, Option<u8>),
     Particles(Emitter),
     BeltPut(u32, Pos, String),
@@ -60,19 +69,17 @@ enum Event {
 
 /// The instructions a scene plays without: what each would show is left out.
 pub const UNPLAYED: &[&str] = &[
-    "arm",
     "birb_conductor",
     "birb_pose",
-    "board",
     "cart",
-    "crafter",
-    "destroy",
-    "fluid",
     "glue",
     "grind",
     "poi",
-    "pulse",
 ];
+
+const ARM: &str = "create:mechanical_arm";
+/// The first link of what crafters let go of, past any a storyboard gives.
+const CRAFTED: u32 = 1 << 24;
 
 /// `PonderPalette`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -162,6 +169,7 @@ pub struct Scene {
     palette: Vec<PaletteState>,
     blocks: BTreeMap<Pos, usize>,
     data: BTreeMap<Pos, Nbt>,
+    tanks: BTreeMap<Pos, Level>,
     speeds: BTreeMap<Pos, f32>,
     /// Each block's speed over time: from the tick, in rpm.
     speed_log: BTreeMap<Pos, Vec<(f32, f32)>>,
@@ -177,8 +185,58 @@ pub struct Scene {
     /// The scene's largest extent in blocks.
     pub extent: f32,
     pub scale: f32,
+    crafters: BTreeMap<Pos, Vec<CrafterView>>,
     /// The instructions left out.
     pub unplayed: usize,
+}
+
+/// A factory gauge's panel: its block and its slot.
+pub type PanelAt = (Pos, u8);
+
+/// What a scene does to a factory gauge's panel (`FactoryGaugeScenes`' helpers).
+#[derive(Clone, Debug, PartialEq)]
+enum PanelEdit {
+    Item(String),
+    Powered(bool),
+    Visible(bool),
+    Count(i32),
+    Flash,
+    /// `disconnectAll`.
+    Clear,
+    Join(PanelAt),
+    Bend(PanelAt, i32),
+}
+
+/// What a scene has changed of a factory gauge's panel; the rest is as it was saved.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Panel {
+    pub item: Option<String>,
+    pub powered: bool,
+    pub visible: Option<bool>,
+    pub count: Option<i32>,
+    /// When its bulb last flashed.
+    pub flashed: Option<f32>,
+    /// The panels and links joined to it, and the bend of each arrow.
+    pub inputs: Vec<(PanelAt, i32)>,
+}
+
+impl Panel {
+    /// How bright its bulb is: lit, or fading from a flash (`Chaser.EXP` at 0.175).
+    pub fn glow(&self, lit: bool, tick: f32) -> f32 {
+        match self.flashed {
+            _ if lit => 1.0,
+            Some(at) => (1.0f32 - 0.175).powf(tick - at),
+            None => 0.0,
+        }
+    }
+}
+
+/// What a scene does to a line of a display board.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BoardEdit {
+    /// Its text, in parts: `lit` as written, `lang` a language key, `name` an item's name.
+    Text(Vec<(String, String)>),
+    Dye(String),
 }
 
 /// A block as it stands in one frame.
@@ -199,11 +257,20 @@ pub struct Shown<'a> {
     pub flap: Option<(f32, bool)>,
     /// The breaking texture's stage.
     pub crack: Option<u8>,
-    /// What instructions set in its block entity's data, `[type, value]` by key.
-    pub data: BTreeMap<&'a str, &'a Json>,
+    pub arm: Option<ArmPose<'a>>,
+    pub tank: Option<Level>,
+    pub crafter: Option<&'a CrafterView>,
+    /// A factory gauge's changed panels, by slot.
+    pub panels: BTreeMap<u8, Panel>,
+    /// A display board's lines: when, which, and what was done to it.
+    pub board: Vec<(f32, usize, &'a BoardEdit)>,
+    /// When a press or mixer was last set to work.
+    pub pressed: Option<f32>,
+    /// What instructions set in its block entity's data, by key: when, and `[type, value]`.
+    pub data: BTreeMap<&'a str, (f32, &'a Json)>,
 }
 
-/// A parrot or mob.
+/// A parrot, mob or cart.
 #[derive(Clone, Debug)]
 pub struct Creature<'a> {
     pub kind: &'a str,
@@ -223,6 +290,12 @@ pub struct Frame<'a> {
     pub creatures: Vec<Creature<'a>>,
     /// What emits in this very tick.
     pub emitters: Vec<&'a Emitter>,
+    /// The blocks broken in this very tick, by their state.
+    pub broken: Vec<(Pos, usize)>,
+    /// `indicateRedstone`, in this very tick.
+    pub pulses: Vec<Pos>,
+    /// Every block's state, those not shown too.
+    pub states: BTreeMap<Pos, usize>,
     /// `rotateCameraY`, so far.
     pub yaw: f32,
 }
@@ -380,6 +453,93 @@ struct Entity<'a> {
     data: BTreeMap<&'a str, &'a Json>,
 }
 
+struct Over<'a> {
+    palette: &'a [PaletteState],
+    /// Each block's states, from the tick each begins.
+    states: BTreeMap<Pos, Vec<(f32, usize)>>,
+    speeds: &'a BTreeMap<Pos, Vec<(f32, f32)>>,
+}
+
+fn latest<T: Copy>(log: &[(f32, T)], tick: f32) -> Option<T> {
+    log.iter().rev().find(|l| l.0 <= tick).map(|l| l.1)
+}
+
+impl machines::Setting for Over<'_> {
+    fn state(&self, pos: Pos, tick: f32) -> Option<&PaletteState> {
+        self.palette.get(latest(self.states.get(&pos)?, tick)?)
+    }
+
+    fn rpm(&self, pos: Pos, tick: f32) -> f32 {
+        self.speeds
+            .get(&pos)
+            .and_then(|log| latest(log, tick))
+            .unwrap_or(0.0)
+    }
+}
+
+/// Runs the scene's crafters through, and puts what they let go of among the events.
+fn run_crafters(
+    palette: &[PaletteState],
+    blocks: &BTreeMap<Pos, usize>,
+    speeds: &BTreeMap<Pos, Vec<(f32, f32)>>,
+    events: &mut Vec<(f32, Event)>,
+    thrown: &mut Vec<Thrown>,
+    end: f32,
+) -> BTreeMap<Pos, Vec<CrafterView>> {
+    let mut states: BTreeMap<Pos, Vec<(f32, usize)>> =
+        blocks.iter().map(|(p, s)| (*p, vec![(-1.0, *s)])).collect();
+    let mut actions = Vec::new();
+    for (at, event) in events.iter() {
+        match event {
+            Event::Block(positions, state) => {
+                for p in positions {
+                    states.entry(*p).or_default().push((*at, *state));
+                }
+            }
+            Event::Craft(positions, craft) => actions.push((*at, positions.clone(), craft.clone())),
+            Event::Data(positions, entries) => {
+                let cover = entries.get("Cover").and_then(|v| v.at(1)?.bool());
+                if let Some(on) = cover {
+                    actions.push((*at, positions.clone(), Craft::Cover(on)));
+                }
+            }
+            _ => {}
+        }
+    }
+    if actions.is_empty() {
+        return BTreeMap::new();
+    }
+    let over = Over {
+        palette,
+        states,
+        speeds,
+    };
+    let ran = machines::crafters(&over, &actions, end);
+    for (i, out) in ran.released.into_iter().enumerate() {
+        let into = machines::Setting::state(&over, out.to, out.tick).map(|s| s.name.as_str());
+        let event = match into {
+            Some("create:depot" | "create:belt") => {
+                Event::BeltPut(CRAFTED + i as u32, out.to, out.item)
+            }
+            Some(name) if out.to != out.from && name != "minecraft:air" => continue,
+            _ => {
+                thrown.push(Thrown {
+                    item: out.item,
+                    at: out.tick,
+                    from: out.to.map(|v| v as f32 + 0.5),
+                    motion: [0.0; 3],
+                    until: f32::INFINITY,
+                    link: CRAFTED + i as u32,
+                });
+                Event::Item(thrown.len() - 1)
+            }
+        };
+        events.push((out.tick, event));
+    }
+    events.sort_by(|a, b| a.0.total_cmp(&b.0));
+    ran.views
+}
+
 impl Scene {
     /// `entry`'s storyboard over its schematic.
     pub fn new(entry: &Entry, structure: Structure, values: Values<'_>) -> Scene {
@@ -394,7 +554,7 @@ impl Scene {
                 _ => None,
             })
             .collect();
-        let data = structure
+        let data: BTreeMap<Pos, Nbt> = structure
             .blocks
             .into_iter()
             .filter_map(|b| Some((b.pos, b.nbt?)))
@@ -402,6 +562,7 @@ impl Scene {
         let mut builder = Builder {
             palette: &mut palette,
             original: &blocks,
+            data: &data,
             current: blocks.clone(),
             values,
             events: Vec::new(),
@@ -420,7 +581,7 @@ impl Scene {
             }
         }
         let Builder {
-            events,
+            mut events,
             captions,
             mut thrown,
             mut marks,
@@ -428,14 +589,6 @@ impl Scene {
             unplayed,
             ..
         } = builder;
-        for item in &mut thrown {
-            let end = ended
-                .iter()
-                .find(|(at, link)| *at > item.at && (*link == 0 || *link == item.link));
-            if let Some(&(at, _)) = end {
-                item.until = item.until.min(at);
-            }
-        }
         marks.sort_by(f32::total_cmp);
         marks.dedup();
         let mut speed_log: BTreeMap<Pos, Vec<(f32, f32)>> =
@@ -447,6 +600,23 @@ impl Scene {
                     let was = log.last().map_or(0.0, |l| l.1);
                     log.push((*at, was * factor + base));
                 }
+            }
+        }
+        let tanks = data
+            .iter()
+            .filter_map(|(p, nbt)| {
+                let name = &palette.get(*blocks.get(p)?)?.name;
+                Some((*p, Level::saved(name, nbt)?))
+            })
+            .collect();
+        let end = entry.duration;
+        let crafters = run_crafters(&palette, &blocks, &speed_log, &mut events, &mut thrown, end);
+        for item in &mut thrown {
+            let end = ended
+                .iter()
+                .find(|(at, link)| *at > item.at && (*link == 0 || *link == item.link));
+            if let Some(&(at, _)) = end {
+                item.until = item.until.min(at);
             }
         }
         let mut reading: Vec<(f32, f32)> = Vec::new();
@@ -467,6 +637,8 @@ impl Scene {
             palette,
             blocks,
             data,
+            tanks,
+            crafters,
             speeds,
             speed_log,
             events,
@@ -546,10 +718,14 @@ impl Scene {
             })
             .collect();
         let mut sections: BTreeMap<u32, Section> = BTreeMap::new();
-        let mut data: BTreeMap<Pos, BTreeMap<&str, &Json>> = BTreeMap::new();
+        let mut data: BTreeMap<Pos, BTreeMap<&str, (f32, &Json)>> = BTreeMap::new();
         let mut presses: BTreeMap<Pos, (f32, press::Mode)> = BTreeMap::new();
         let mut moved: BTreeMap<Pos, Vec<(f32, f32, f32)>> = BTreeMap::new();
         let mut flaps: BTreeMap<Pos, (f32, bool)> = BTreeMap::new();
+        let mut arms: BTreeMap<Pos, ArmRun<'_>> = BTreeMap::new();
+        let mut tanks = self.tanks.clone();
+        let mut panels: BTreeMap<PanelAt, Panel> = BTreeMap::new();
+        let mut boards: BTreeMap<Pos, Vec<(f32, usize, &BoardEdit)>> = BTreeMap::new();
         let mut cracks: BTreeMap<Pos, u8> = BTreeMap::new();
         let mut entities: BTreeMap<u32, Entity<'_>> = BTreeMap::new();
         let mut renamed: BTreeMap<usize, &str> = BTreeMap::new();
@@ -630,7 +806,7 @@ impl Scene {
                 Event::Data(positions, entries) => {
                     for p in positions {
                         let own = data.entry(*p).or_default();
-                        own.extend(entries.iter().map(|(k, v)| (k.as_str(), v)));
+                        own.extend(entries.iter().map(|(k, v)| (k.as_str(), (at, v))));
                     }
                 }
                 Event::Press(positions, mode) => {
@@ -641,6 +817,55 @@ impl Scene {
                 }
                 Event::Flap(p, outward) => {
                     flaps.insert(*p, (age, *outward));
+                }
+                Event::Arm(p, order, to) => arms.entry(*p).or_default().order(order, *to, at),
+                Event::Pour(positions, pour) => {
+                    for p in positions {
+                        if let Some(level) = tanks.get_mut(p) {
+                            level.pour(pour);
+                        }
+                    }
+                }
+                Event::Panel(of, edit) => {
+                    if *edit == PanelEdit::Clear {
+                        for p in panels.values_mut() {
+                            p.inputs.retain(|(from, _)| from != of);
+                        }
+                    }
+                    let panel = panels.entry(*of).or_default();
+                    match edit {
+                        PanelEdit::Item(item) => panel.item = Some(item.clone()),
+                        PanelEdit::Powered(on) => panel.powered = *on,
+                        PanelEdit::Visible(on) => panel.visible = Some(*on),
+                        PanelEdit::Count(count) => panel.count = Some(*count),
+                        PanelEdit::Flash => panel.flashed = Some(at),
+                        PanelEdit::Clear => panel.inputs.clear(),
+                        PanelEdit::Join(from) => panel.inputs.push((*from, -1)),
+                        PanelEdit::Bend(from, bend) => {
+                            for input in panel.inputs.iter_mut().filter(|i| i.0 == *from) {
+                                input.1 = *bend;
+                            }
+                        }
+                    }
+                }
+                Event::Board(positions, line, edit) => {
+                    for p in positions {
+                        boards.entry(*p).or_default().push((at, *line, edit));
+                    }
+                }
+                // Run through by the builder.
+                Event::Craft(..) => {}
+                Event::Destroy(p) => {
+                    if age.floor() < 1.0
+                        && let Some(&state) = states.get(p)
+                    {
+                        frame.broken.push((*p, state));
+                    }
+                }
+                Event::Pulse(positions) => {
+                    if age.floor() < 1.0 {
+                        frame.pulses.extend(positions);
+                    }
                 }
                 Event::Crack(p, Some(stage)) => {
                     cracks.insert(*p, *stage);
@@ -766,13 +991,37 @@ impl Scene {
                     press: presses
                         .get(&pos)
                         .map(|(at, mode)| head(*mode, spin.rpm, tick - at)),
+                    panels: panels
+                        .range((pos, 0)..=(pos, u8::MAX))
+                        .map(|((_, slot), p)| (*slot, p.clone()))
+                        .collect(),
+                    board: boards.remove(&pos).unwrap_or_default(),
+                    pressed: presses.get(&pos).map(|(at, _)| *at),
                     flap: flaps.get(&pos).copied(),
                     crack: cracks.get(&pos).copied(),
+                    arm: self.is(state, ARM).then(|| {
+                        arms.get(&pos)
+                            .copied()
+                            .unwrap_or_default()
+                            .pose(spin.rpm, tick)
+                    }),
+                    tank: tanks.remove(&pos),
+                    crafter: self.crafter(pos, tick),
                     data: data.remove(&pos).unwrap_or_default(),
                 });
             }
         }
+        frame.states = states;
         frame
+    }
+
+    fn is(&self, state: usize, name: &str) -> bool {
+        self.palette.get(state).is_some_and(|s| s.name == name)
+    }
+
+    fn crafter(&self, pos: Pos, tick: f32) -> Option<&CrafterView> {
+        let views = self.crafters.get(&pos)?;
+        views.iter().rev().find(|v| v.from <= tick)
     }
 
     fn segment(&self, pos: Pos) -> Option<Segment> {
@@ -968,6 +1217,7 @@ fn tick_of(row: &Json) -> f32 {
 struct Builder<'a> {
     palette: &'a mut Vec<PaletteState>,
     original: &'a BTreeMap<Pos, usize>,
+    data: &'a BTreeMap<Pos, Nbt>,
     /// The blocks as the rows read so far leave them.
     current: BTreeMap<Pos, usize>,
     values: Values<'a>,
@@ -1123,6 +1373,66 @@ impl Builder<'_> {
             ),
             "animate" => Event::Animate(arg(1)?.pos()?, number(2)?, number(3)?),
             "flap" => Event::Flap(arg(0)?.pos()?, arg(1)?.bool()?),
+            "arm" => {
+                let (pos, order) = (
+                    arg(0)?.pos()?,
+                    ArmOrder {
+                        phase: text(1)?,
+                        item: text(2),
+                        index: number(3)? as i32,
+                    },
+                );
+                let state = |p: Pos| self.palette.get(*self.current.get(&p)?);
+                let ceiling = state(pos)
+                    .and_then(|s| s.properties.get("ceiling"))
+                    .is_some_and(|v| v == "true");
+                let to = machines::arm_target(pos, ceiling, self.data.get(&pos), &order, state);
+                Event::Arm(pos, order, to)
+            }
+            "fluid" => Event::Pour(
+                positions(0)?,
+                Pour {
+                    mode: text(1)?,
+                    fluid: text(2)?,
+                    amount: number(3)? as i32,
+                },
+            ),
+            // The crafters' own tubes between their backs are not drawn.
+            "crafter" => Event::Craft(
+                positions(1)?,
+                Craft::read(arg(0)?.text()?, arg(2)?.text()?, number(3)? as i32)?,
+            ),
+            "board" => Event::Board(
+                positions(1)?,
+                usize::try_from(arg(2)?.int()?).ok()?,
+                match arg(0)?.text()? {
+                    "dye" => BoardEdit::Dye(text(3)?),
+                    _ => {
+                        let parts = arg(3)?.list()?.iter();
+                        let part = |p: &Json| {
+                            Some((p.at(0)?.text()?.to_owned(), p.at(1)?.text()?.to_owned()))
+                        };
+                        BoardEdit::Text(parts.map(part).collect::<Option<_>>()?)
+                    }
+                },
+            ),
+            "destroy" => Event::Destroy(arg(0)?.pos()?),
+            "pulse" => Event::Pulse(positions(0)?),
+            "panel" => {
+                let slot = |i| u8::try_from(arg(i)?.int()?).ok();
+                let edit = match arg(0)?.text()? {
+                    "item" => PanelEdit::Item(text(3)?),
+                    "powered" => PanelEdit::Powered(arg(3)?.bool()?),
+                    "visible" => PanelEdit::Visible(arg(3)?.bool()?),
+                    "count" => PanelEdit::Count(arg(3)?.int()?),
+                    "flash" => PanelEdit::Flash,
+                    "clear" => PanelEdit::Clear,
+                    "join" => PanelEdit::Join((arg(3)?.pos()?, slot(4)?)),
+                    "bend" => PanelEdit::Bend((arg(3)?.pos()?, slot(4)?), arg(5)?.int()?),
+                    _ => return None,
+                };
+                Event::Panel((arg(1)?.pos()?, slot(2)?), edit)
+            }
             "crack" => Event::Crack(arg(0)?.pos()?, u8::try_from(arg(1)?.int()?).ok()),
             "particles" => Event::Particles(Emitter {
                 kind: text(0)?,
@@ -1417,8 +1727,13 @@ mod tests {
             let expected = entry
                 .ops
                 .iter()
-                .filter_map(|o| o.at(1)?.text())
-                .filter(|o| UNPLAYED.contains(o))
+                .filter_map(|o| match o.at(1)?.text()? {
+                    // Joined crafters look as they do apart.
+                    "crafter" => {
+                        Some("connect").filter(|c| o.at(2).and_then(Json::text) == Some(c))
+                    }
+                    op => UNPLAYED.contains(&op).then_some(op),
+                })
                 .inspect(|o| *left.entry(*o).or_insert(0) += 1)
                 .count();
             assert_eq!(built.unplayed, expected, "{}", entry.path);
@@ -1438,6 +1753,19 @@ mod tests {
             assert_eq!(before.blocks, after.blocks, "{}", entry.path);
             assert_eq!(before.items, after.items, "{}", entry.path);
             assert_eq!(before.yaw, after.yaw, "{}", entry.path);
+        }
+    }
+
+    /// A scene the game draws holds at most 16 entities.
+    #[test]
+    fn no_scene_holds_too_many_creatures() {
+        for entry in &Catalog::get().scenes {
+            let built = Scene::new(entry, Structure::default(), &|_, _| vec!["true".into()]);
+            let most = (0..=built.duration as u32)
+                .step_by(5)
+                .map(|t| built.frame(t as f32).creatures.len())
+                .max();
+            assert!(most <= Some(16), "{}: {most:?}", entry.path);
         }
     }
 }

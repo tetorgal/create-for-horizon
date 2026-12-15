@@ -16,6 +16,7 @@ use super::basin as basin_glue;
 use super::stacks;
 use crate::glue::Renders as _;
 use crate::glue::kinetics::{self, dir_name};
+use crate::glue::ponder::posed::{block_at, posed};
 use crate::glue::states;
 use create_engine::client::{self as parts, Model};
 use create_engine::kinetics::Dir;
@@ -299,9 +300,7 @@ fn draw_spout_items(
     let o = facing.offset().map(|v| v as f32);
     let out = [0.5 + o[0] * 0.55, 0.0, 0.5 + o[2] * 0.55];
     let next = [pos[0] + o[0] as i32, pos[1], pos[2] + o[2] as i32];
-    let out_to_basin = host
-        .level(host.dimension())
-        .and_then(|l| l.block_state(host, next))
+    let out_to_basin = block_at(host, next)
         .and_then(states::id)
         .and_then(|id| crate::glue::client_table(host, |t| t.get(id).map(|(b, _)| b)).flatten())
         == Some(Block::Basin);
@@ -467,7 +466,7 @@ impl crate::glue::Renders for MachineDraw {
             }
             Block::Deployer => {
                 let rpm = kinetics::speeds_of(&event.entity.nbt)[0];
-                draw_deployer(host, event.draw, event.pos, rpm);
+                draw_deployer(host, event.draw, event.pos, info.facing, rpm);
             }
             Block::MechanicalMixer => {
                 let speeds = kinetics::speeds_of(&event.entity.nbt);
@@ -534,6 +533,7 @@ fn draw_press_head(draw: &mut dyn BlockEntityDrawContext, pos: [i32; 3], facing:
         Some((p, waiting))
     });
     let y = match offset {
+        _ if let Some(scene) = posed() => scene.press,
         Some((p, waiting)) if p.running => {
             let depth = p.mode.head_offset();
             let step = client_press_step(&p, speed, waiting);
@@ -555,9 +555,25 @@ fn draw_deployer(
     host: &dyn ClientHost,
     draw: &mut dyn BlockEntityDrawContext,
     pos: [i32; 3],
+    facing: Option<Dir>,
     rpm: f32,
 ) {
-    let Some((s, at_tick)) = DEPLOYERS.with_borrow(|d| d.get(&pos).cloned()) else {
+    let known = match posed() {
+        Some(scene) => facing.map(|facing| {
+            let shown = deployer::Shown {
+                pos,
+                facing,
+                at: scene.animated,
+                per_tick: 0.0,
+                held: scene.held.clone(),
+                count: 1,
+                punch: scene.punch,
+            };
+            (shown, 0)
+        }),
+        None => DEPLOYERS.with_borrow(|d| d.get(&pos).cloned()),
+    };
+    let Some((s, at_tick)) = known else {
         return;
     };
     let elapsed = (TICKS.get().saturating_sub(at_tick)) as f32 + draw.partial();
@@ -671,7 +687,7 @@ pub(super) fn deployer_goggles(
 
 /// A crafter's facing and pointing as the client sees the block at `pos`; None for any other.
 fn crafter_seen(host: &dyn ClientHost, pos: [i32; 3]) -> Option<(Dir, &'static str)> {
-    let state = host.level(host.dimension())?.block_state(host, pos)?;
+    let state = block_at(host, pos)?;
     let id = states::id(state)?;
     let (block, info) = crate::glue::client_table(host, |t| t.get(id).map(|(b, i)| (b, *i)))??;
     if block != Block::MechanicalCrafter {

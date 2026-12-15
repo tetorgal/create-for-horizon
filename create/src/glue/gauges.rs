@@ -368,6 +368,10 @@ fn draw_dials(event: &mut crate::glue::Submit<'_>, info: &StateInfo) {
     let Some(facing) = info.facing else {
         return;
     };
+    if let Some(scene) = crate::glue::ponder::posed::posed() {
+        draw_dials_at(event, facing, info.along_first, scene.dial);
+        return;
+    }
     // A gauge first seen sets off from 0 toward its target.
     let target = shown_of(&event.entity.nbt).map_or(0.0, |s| s.dial);
     let n = CLIENT.with_borrow_mut(|c| {

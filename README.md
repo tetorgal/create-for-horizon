@@ -60,6 +60,7 @@ Upstream ports every part of Create. On Horizon today:
 | Pressing and depots | Tested in game |
 | Sliding and train doors, double doors | Tested in game |
 | Gearshifts and clutches | Tested in game |
+| Ponder: hold W on an item, its scenes, the categories and the index (K) | Tested in game |
 | Diving gear worn (third person), cardboard armour | Tested in game |
 | Processing: mixers, millstones, crushing wheels, saws, drills, fans, deployers, spouts | Ported and unit-tested, not yet played on Horizon |
 | Logistics: funnels, chutes, tunnels, mechanical arms, ejectors | Ported and unit-tested, not yet played on Horizon |

@@ -79,13 +79,13 @@ mod relocate;
 mod riding;
 mod saved;
 mod schedule_screen;
-mod station_draw;
+pub(crate) mod station_draw;
 mod station_screen;
 mod status;
 mod structure;
 mod track_client;
 mod tracks;
-mod visuals;
+pub(crate) mod visuals;
 
 pub(crate) use cargo::key as cargo_key;
 

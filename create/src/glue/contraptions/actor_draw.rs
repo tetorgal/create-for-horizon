@@ -601,9 +601,10 @@ impl crate::glue::Renders for PlacedActors {
             return;
         };
         let draw = &mut *event.draw;
+        let wheel = crate::glue::ponder::posed::posed().map_or(0.0, |scene| scene.wheel);
         match block {
-            Block::MechanicalHarvester => draw_blade(&mut Drawing(draw), facing, 0.0),
-            Block::MechanicalRoller => draw_roller(&mut Drawing(draw), facing, 0.0),
+            Block::MechanicalHarvester => draw_blade(&mut Drawing(draw), facing, wheel),
+            Block::MechanicalRoller => draw_roller(&mut Drawing(draw), facing, wheel),
             Block::PortableStorageInterface | Block::PortableFluidInterface => {
                 let fluid = block == Block::PortableFluidInterface;
                 let (now, before, distance) =

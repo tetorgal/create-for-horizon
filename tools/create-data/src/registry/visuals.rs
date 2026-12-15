@@ -20,6 +20,9 @@ const ARMOR_TEXTURES: [&str; 5] = [
     "cardboard_layer_2",
 ];
 
+/// `destroy_stage_0` to `destroy_stage_9`.
+const BREAKING_STAGES: usize = 10;
+
 pub(crate) const SPINNING_TOOLS: [(&str, &[&str]); 3] = [
     ("wrench", &["item", "gear"]),
     ("potato_cannon", &["item", "cog"]),
@@ -159,6 +162,14 @@ pub(super) fn assets(contains: impl Fn(&str) -> bool) -> Result<BTreeMap<String,
             "type": "minecraft:single",
             "resource": format!("create:particle/{name}"),
             "sprite": format!("create:block/special/{name}"),
+        }));
+    }
+    // The game's own breaking stages, which Ponder draws over a scene's blocks.
+    for stage in 0..BREAKING_STAGES {
+        sources.push(json!({
+            "type": "minecraft:single",
+            "resource": format!("minecraft:block/destroy_stage_{stage}"),
+            "sprite": format!("create:block/special/destroy_stage_{stage}"),
         }));
     }
     for name in ARMOR_TEXTURES {
@@ -307,7 +318,10 @@ mod tests {
         let atlas: Value = serde_json::from_slice(&generated[BLOCK_ATLAS]).unwrap();
         let sources = atlas["sources"].as_array().unwrap();
         let (rules, sheets) = crate::ct::native_assets();
-        assert_eq!(sources.len(), 23 + ARMOR_TEXTURES.len() + sheets.len());
+        assert_eq!(
+            sources.len(),
+            23 + BREAKING_STAGES + ARMOR_TEXTURES.len() + sheets.len()
+        );
         for sheet in sheets {
             let expected = json!({ "type": "minecraft:single", "resource": sheet });
             assert_eq!(sources.iter().filter(|s| **s == expected).count(), 1);

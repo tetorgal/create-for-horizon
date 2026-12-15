@@ -6,8 +6,8 @@
 //! ticks for what the switch reads (Create's screen reads its client block entity each frame).
 //! It sends its settings back 20 ticks after the last change, on inverting and when it closes
 //! (`ConfigureThresholdSwitchPacket`), right after the key or click (`Subsystem::input_handled`:
-//! the screen hooks are given a read-only client). Create's link from the block's item to the Ponder tag is left out with
-//! Ponder.
+//! the screen hooks are given a read-only client). Create's link from the block's item to the Ponder tag is not
+//! ported (`HORIZON_GAPS.md`).
 
 use super::block_at;
 use crate::glue::net;

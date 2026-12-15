@@ -279,6 +279,11 @@ pub enum MixStep {
     Done,
 }
 
+/// How long a mixer at `speed` works a recipe at the bottom.
+pub fn mixing_ticks(speed: f32, recipe_speed: f32) -> i32 {
+    (log2((512.0 / speed.abs()) as i32) * (recipe_speed * 15.0).ceil() as i32 + 1).max(1)
+}
+
 /// `Mth.log2`: the floor of the base-2 logarithm.
 fn log2(v: i32) -> i32 {
     31 - (v.max(1) as u32).leading_zeros() as i32
@@ -321,8 +326,7 @@ impl Mixer {
         if self.running_ticks == 20 {
             if self.processing_ticks < 0 {
                 let recipe_speed = if time != 0 { time as f32 / 100.0 } else { 1.0 };
-                self.processing_ticks =
-                    (log2((512.0 / speed) as i32) * (recipe_speed * 15.0).ceil() as i32 + 1).max(1);
+                self.processing_ticks = mixing_ticks(speed, recipe_speed);
                 step = MixStep::Bottom;
             } else {
                 self.processing_ticks -= 1;

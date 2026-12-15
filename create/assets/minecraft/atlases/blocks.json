@@ -117,6 +117,56 @@
     },
     {
       "type": "minecraft:single",
+      "resource": "minecraft:block/destroy_stage_0",
+      "sprite": "create:block/special/destroy_stage_0"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "minecraft:block/destroy_stage_1",
+      "sprite": "create:block/special/destroy_stage_1"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "minecraft:block/destroy_stage_2",
+      "sprite": "create:block/special/destroy_stage_2"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "minecraft:block/destroy_stage_3",
+      "sprite": "create:block/special/destroy_stage_3"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "minecraft:block/destroy_stage_4",
+      "sprite": "create:block/special/destroy_stage_4"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "minecraft:block/destroy_stage_5",
+      "sprite": "create:block/special/destroy_stage_5"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "minecraft:block/destroy_stage_6",
+      "sprite": "create:block/special/destroy_stage_6"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "minecraft:block/destroy_stage_7",
+      "sprite": "create:block/special/destroy_stage_7"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "minecraft:block/destroy_stage_8",
+      "sprite": "create:block/special/destroy_stage_8"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "minecraft:block/destroy_stage_9",
+      "sprite": "create:block/special/destroy_stage_9"
+    },
+    {
+      "type": "minecraft:single",
       "resource": "create:models/armor/copper_diving_layer_1"
     },
     {

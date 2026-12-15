@@ -63,7 +63,7 @@ pub(super) fn reset() {
 }
 
 /// Each cycle's flap options, in the client's language.
-fn options(host: &dyn ClientHost) -> Vec<Vec<String>> {
+pub(crate) fn options(host: &dyn ClientHost) -> Vec<Vec<String>> {
     DISPLAYS.with_borrow_mut(|d| {
         d.options
             .get_or_insert_with(|| {
@@ -342,7 +342,7 @@ impl crate::glue::Renders for DisplayEntity {
                     b.facing = facing;
                 })
             });
-            if known.is_some()
+            if (known.is_some() || crate::glue::ponder::posed::posed().is_some())
                 && let Some(facing) = facing
             {
                 draw_board(host, event.draw, pos, facing);
@@ -360,6 +360,12 @@ fn draw_nixie(
     facing: Dir,
     pos: [i32; 3],
 ) {
+    if let Some(scene) = crate::glue::ponder::posed::posed() {
+        if let Some((left, right)) = &scene.nixie {
+            draw_nixie_text(host, draw, state, block, facing, left, right);
+        }
+        return;
+    }
     if draw_nixie_signal(host, draw, state, facing, pos) {
         return;
     }
@@ -678,6 +684,26 @@ fn draw_board(
 ) {
     let options = options(host);
     let ticks = draw.game_time();
+    if let Some(scene) = crate::glue::ponder::posed::posed() {
+        let texts = scene.board.as_ref().map(|b| {
+            let draw = &*draw;
+            display::board_texts(
+                facing,
+                b.x_size,
+                &b.lines,
+                &b.colour,
+                &[],
+                &options,
+                true,
+                ticks,
+                |s| width(draw, s),
+            )
+        });
+        for t in texts.unwrap_or_default() {
+            draw_text(draw, &t.pose, &t.text, t.color, t.full_bright);
+        }
+        return;
+    }
     let texts = DISPLAYS.with_borrow(|d| {
         let b = d.boards.get(&pos)?;
         let draw = &*draw;

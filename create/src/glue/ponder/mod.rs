@@ -6,6 +6,7 @@
 
 mod data;
 mod player;
+pub mod posed;
 mod screen;
 mod stage;
 
@@ -349,6 +350,7 @@ pub struct Ponder;
 impl Subsystem for Ponder {
     fn register(&self, r: &mut dyn Registrar, _cx: &RegistrationContext) {
         stage::register(r);
+        data::register(r);
         let mut key = KeyRegistration::new(INDEX_KEY, "key.keyboard.k");
         key.label = "Ponder".into();
         r.register_key_mapping(key);

@@ -3,6 +3,15 @@
 What this fork changed on top of [Ola's port](https://github.com/OlaHulleberg/create-sunrise). Each entry was
 checked against Create's Java source. "Tested in game" means it was played on Horizon, not only unit-tested.
 
+## 2026-12-15
+
+### Added
+- **Ponder.** Hold W over a Create item in an inventory to watch its scenes; K opens the index in the world (both as
+  in Create; K can be rebound). All 169 of Create's scenes are there, with its 18 categories, played from Create's own
+  schematics and captions in your jar. Adapted from
+  [leanwrldd's port](https://github.com/leanwrldd/Create-Horizon) (MIT), with the machines drawn by this port's own
+  renderers. What the scenes leave out is in `HORIZON_GAPS.md`. Every scene was opened in game.
+
 ## 2026-11-26
 
 ### Changed

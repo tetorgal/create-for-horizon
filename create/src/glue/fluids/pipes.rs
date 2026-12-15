@@ -92,10 +92,13 @@ fn open_end(lv: &ServerLevel<'_>, p: [i32; 3], toward: Option<Dir>) -> bool {
 
 /// A pipe state's open sides (`Dir::bit`).
 pub(super) fn pipe_sides_of(lv: &ServerLevel<'_>, state: BlockState) -> u8 {
-    let meta = lv.host.block_states();
+    open_sides(&lv.host.block_states(), state)
+}
+
+pub(super) fn open_sides(meta: &mod_api::BlockStates<'_>, state: BlockState) -> u8 {
     Dir::ALL
         .into_iter()
-        .filter(|d| state.property(&meta, dir_name(*d)).ok().flatten() == Some("true"))
+        .filter(|d| state.property(meta, dir_name(*d)).ok().flatten() == Some("true"))
         .fold(0, |m, d| m | d.bit())
 }
 

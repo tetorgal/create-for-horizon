@@ -29,7 +29,7 @@
 //!
 //! A rope pulley (`ThresholdSwitchObservable`) and a belt segment (its item handler) are read by
 //! threshold switches as Create's are (`detectors::switch_seen`). The switch screen's link to
-//! Ponder is left out with Ponder, which the port does not have.
+//! Ponder is not ported (`HORIZON_GAPS.md`).
 
 mod analog;
 mod carried;

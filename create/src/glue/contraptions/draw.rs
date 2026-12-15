@@ -1427,7 +1427,16 @@ fn draw_bearing_top(draw: &mut dyn BlockEntityDrawContext, top: Option<(Block, M
     if let Some((block, model)) = top
         && let Some((part, Some(facing))) = super::super::kinetics::part_model(block, model)
     {
+        let turned = crate::glue::ponder::posed::posed().map_or(0.0, |scene| scene.animated);
+        let axis = match facing.1 {
+            "down" | "up" => [0.0, 1.0, 0.0],
+            "north" | "south" => [0.0, 0.0, 1.0],
+            _ => [1.0, 0.0, 0.0],
+        };
+        draw.push();
+        draw.rotate_about(axis, turned, [0.5; 3]);
         draw.block(part, &[facing]);
+        draw.pop();
     }
 }
 
@@ -2225,7 +2234,12 @@ fn draw_resting(host: &dyn ClientHost, event: &mut crate::glue::Submit<'_>) {
         _ => 0.0,
     };
     let turn = elevator.then(|| facing_turn(host, event.state));
-    draw_hanging(host, event.draw, turn, offset, false);
+    // A scene's pulley lets its rope down without a structure of its own.
+    let (offset, running) = match crate::glue::ponder::posed::posed() {
+        Some(scene) => (scene.animated, scene.animated != 0.0),
+        None => (offset, false),
+    };
+    draw_hanging(host, event.draw, turn, offset, running);
 }
 
 /// An elevator pulley's turn by its state's facing.

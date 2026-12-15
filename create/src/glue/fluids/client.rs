@@ -317,17 +317,20 @@ pub(crate) fn fluid_box(
     min: [f32; 3],
     max: [f32; 3],
 ) {
+    // A Ponder scene samples the terrain's fluid quads from the wrong atlas.
+    let in_scene = crate::glue::ponder::posed::posed().is_some();
     let bounds = [min[0], min[1], min[2], max[0], max[1], max[2]];
-    let drawn = host.fluid_key(fluid.id()).is_some_and(|key| {
-        let options = FluidBoxOptions::new(true, 0.0);
-        let options = if fluid == Fluid::Water {
-            options.with_argb(0xFF3F_76E4)
-        } else {
-            options
-        };
-        draw.fluid_box(&FluidStack::new(key, amount.max(1)), bounds, options)
-            .is_ok()
-    });
+    let drawn = !in_scene
+        && host.fluid_key(fluid.id()).is_some_and(|key| {
+            let options = FluidBoxOptions::new(true, 0.0);
+            let options = if fluid == Fluid::Water {
+                options.with_argb(0xFF3F_76E4)
+            } else {
+                options
+            };
+            draw.fluid_box(&FluidStack::new(key, amount.max(1)), bounds, options)
+                .is_ok()
+        });
     if drawn {
         return;
     }
@@ -336,6 +339,14 @@ pub(crate) fn fluid_box(
     let tinted = match fluid {
         Fluid::Tea => Some(("create:block/fluid/tea_still", 0xFF_FFFF)),
         Fluid::Potion(p) => Some(("create:block/fluid/potion_still", p.color())),
+        _ if in_scene => {
+            let tint = if fluid == Fluid::Water {
+                0x3F_76E4
+            } else {
+                0xFF_FFFF
+            };
+            Some((crate::glue::processing::ambient::still_sprite(fluid), tint))
+        }
         _ => None,
     };
     if let Some((sprite, tint)) = tinted {

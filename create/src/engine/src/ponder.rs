@@ -9,6 +9,7 @@
 
 pub mod catalog;
 pub mod json;
+pub mod machines;
 pub mod scene;
 mod storyboards;
 pub mod timeline;

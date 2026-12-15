@@ -1002,10 +1002,15 @@ fn lever_targets(n: &Now) -> Vec<([f64; 3], [f32; 3])> {
 /// them. Each part's partial, facing and pose. The large
 /// bogey's belt texture does not scroll (`shiftUVScrolling`: a display draws a model as baked).
 fn bogey_parts(size: BogeySize, angle: f32) -> Vec<(String, &'static str, actor_draw::Pose)> {
-    use actor_draw::Parts as _;
+    let mut poses = Poses::default();
+    draw_bogey(&mut poses, size, angle);
+    poses.out
+}
+
+/// [`bogey_parts`], drawn with `p`.
+pub(crate) fn draw_bogey(p: &mut dyn actor_draw::Parts, size: BogeySize, angle: f32) {
     const X: [f32; 3] = [1.0, 0.0, 0.0];
     const Z: [f32; 3] = [0.0, 0.0, 1.0];
-    let mut p = Poses::default();
     for i in [0.0, 1.0] {
         p.push();
         p.translate([-0.5, 0.25, -i]);
@@ -1048,7 +1053,6 @@ fn bogey_parts(size: BogeySize, angle: f32) -> Vec<(String, &'static str, actor_
             p.pop();
         }
     }
-    p.out
 }
 
 /// A display's translation and left rotation for a bogey part posed `pose` from the bogey's

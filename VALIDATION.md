@@ -36,6 +36,26 @@ In a fresh clone run `cargo sunrise-mod check` first: it fetches the SDK into `c
 | `tools/create-fuzz/rust/` | `cargo +1.99.1 test --release` with `CREATE_HORIZON_DIR` set to the checkout | Not run on `3d34bbe` |
 | `tools/create-fuzz/` | `./run.sh fuzz check cases/*.json` against a running server | Not run on `3d34bbe` |
 
+## Ponder on Horizon `f1bb66f` (2026-12-15, branch `ponder`, macOS arm64)
+
+| Where | Command | Result |
+|---|---|---|
+| `create/` | `cargo test -p create-engine` | Pass (1029 tests) |
+| `create/` | `cargo test --lib` | Does not compile, as before this branch (`copycat/body`, `items/filters` and `trains/controls` tests). In a scratch copy without those three test modules: pass (133 tests) |
+| `create/` | `cargo check`; launcher `native-build` | Pass |
+| `create/`, `create/src/engine/` | `cargo clippy` | No finding in the Ponder files; the older ones remain |
+| `create/` | `cargo fmt --check` | Not clean, as before this branch; only this branch's lines were formatted |
+| `tools/create-data/` | `cargo test --locked` with `CREATE_JAR`; `registry --check` | Pass (73 tests) |
+
+In game, driven by `horizon-ctl`:
+
+- All 169 scenes were opened and captured once each, at one moment of their timeline. They were not watched from end to
+  end. The captures showed nixie tubes and item crumbs missing; both were fixed and seen working afterwards.
+- Watched moving: the press, mixer, crafters, crushing wheels, drill with its cracks, funnels and steam engine.
+- W on an item, the K index, seeking, pausing (the machines stop too), Ctrl+scroll, the next scene card and Esc.
+- With horizon-recipes: its list hides under Ponder and comes back after Esc, with R working again.
+- Not tried: the Home key and holding W in the creative search field.
+
 ## #261-#264 and #266 in game on Dev `3d34bbe` (main `46eb2c2`)
 
 Built with `sunrise-launcher` 1.2.0 `native-build` for `dev-2026-11-24-3d34bbe`, resources prepared for that build with

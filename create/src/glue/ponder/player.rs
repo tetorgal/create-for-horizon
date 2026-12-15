@@ -4,6 +4,7 @@
 //! Adapted from leanwrldd's Create-Horizon (MIT).
 
 use super::data;
+use super::posed::Around;
 use super::screen::Showing;
 use super::stage::{self, Actor, Stage};
 use crate::glue::processing::stacks;
@@ -120,6 +121,10 @@ impl Loaded {
         })
     }
 
+    fn piece(&self, state: usize) -> Option<&Rc<Piece>> {
+        self.pieces.get(state)?.as_ref()
+    }
+
     pub fn caption(&self, key: &str) -> &str {
         self.captions.get(key).map_or("", String::as_str)
     }
@@ -139,10 +144,27 @@ impl Loaded {
     ) {
         let mut blocks = Vec::with_capacity(frame.blocks.len() + 1);
         let mut actors = Vec::new();
+        let mut rested = Vec::new();
+        let around: Around = Rc::new(
+            frame
+                .states
+                .iter()
+                .filter_map(|(p, state)| {
+                    let piece = self.piece(*state)?;
+                    piece.name.starts_with("create:").then_some(())?;
+                    Some((stage::place(*p), piece.state))
+                })
+                .collect(),
+        );
         for shown in &frame.blocks {
-            let Some(piece) = self.pieces.get(shown.state).and_then(Option::as_ref) else {
+            let Some(piece) = self.piece(shown.state) else {
                 continue;
             };
+            let saved = self.scene.saved(shown.pos);
+            if let Some(item) = data::resting(piece, saved, shown) {
+                let [x, y, z] = shown.pos.map(|v| v as f32);
+                rested.push((item, [x + 0.5, y + 15.0 / 16.0, z + 0.5]));
+            }
             let model = shown.pose.is_some();
             if !model && !piece.itself {
                 blocks.push(SceneBlock::new(shown.pos, piece.state, None));
@@ -153,20 +175,25 @@ impl Loaded {
                 pose: shown.pose,
                 model: model && !piece.itself,
                 entity: match piece.kind {
-                    Some(_) => data::entity(host, piece, self.scene.saved(shown.pos), shown),
+                    Some(_) => data::entity(host, piece, saved, shown, &around, tick),
                     None => mod_api::ModBlockEntity::default(),
                 },
+                crack: shown.crack,
+                posed: Rc::new(data::posed(host, piece, saved, shown, tick)),
             });
         }
         let items = frame
             .items
             .iter()
-            .filter_map(|(id, at)| Some((stacks::stack(host, id, 1)?, *at)))
+            .copied()
+            .chain(rested.iter().map(|(id, at)| (id.as_str(), *at)))
+            .filter_map(|(id, at)| Some((stacks::stack(host, id, 1)?, at)))
             .collect();
         let stage = Stage {
             tick,
             actors,
             items,
+            around,
         };
         blocks.extend(stage::stand_in(host, slot, stage));
         let clock = SceneClock::new(slot as u32 + 1, tick.max(0.0) as u64, tick.max(0.0).fract());
@@ -184,10 +211,15 @@ impl Loaded {
                 out
             })
             .collect();
+        let broken: Vec<_> = frame
+            .broken
+            .iter()
+            .filter_map(|(p, state)| Some((*p, &**self.piece(*state)?)))
+            .collect();
         let scene = mod_api::Scene::new(blocks)
             .with_clock(clock)
             .with_entities(entities)
-            .with_particles(data::particles(host, frame, tick));
+            .with_particles(data::particles(host, frame, &broken, tick));
         let view = self.view(rect, showing, frame);
         let [x, y, w, h] = rect;
         if let Err(e) = draw.draw_scene([x, y, x + w, y + h], &scene, view) {

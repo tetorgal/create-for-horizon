@@ -12,7 +12,13 @@ fn create() -> PathBuf {
 fn storyboards() -> Value {
     let file = create().join("src/engine/src/ponder/storyboards.rs");
     let text = std::fs::read_to_string(file).unwrap();
-    let json = text.split_once("r#\"").unwrap().1.rsplit_once("\"#").unwrap().0;
+    let json = text
+        .split_once("r#\"")
+        .unwrap()
+        .1
+        .rsplit_once("\"#")
+        .unwrap()
+        .0;
     serde_json::from_str(json).unwrap()
 }
 
@@ -36,6 +42,24 @@ fn ponder_s_items_are_the_port_s() {
         for e in data[entry].as_array().unwrap() {
             let missing: Vec<&str> = texts(&e["items"]).filter(|id| !has(id)).collect();
             assert!(missing.is_empty(), "{}: {missing:?}", e["id"]);
+        }
+    }
+}
+
+/// Every block a scene places is one the port has.
+#[test]
+fn ponder_s_blocks_are_the_port_s() {
+    let horizon = create().join("data/create/horizon/block");
+    let data = storyboards();
+    for scene in data["scenes"].as_array().unwrap() {
+        for op in scene["ops"].as_array().unwrap() {
+            if op[1] != "block" {
+                continue;
+            }
+            if let Some(name) = op[3].as_str().unwrap().strip_prefix("create:") {
+                let file = horizon.join(format!("{name}.json"));
+                assert!(file.is_file(), "{}: create:{name}", scene["path"]);
+            }
         }
     }
 }
