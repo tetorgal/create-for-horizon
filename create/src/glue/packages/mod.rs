@@ -257,19 +257,19 @@ impl Subsystem for Packages {
             r.block_part(states::key(b), PackageBlock);
         }
         if let Some(kind) = super::kinetics::kind()
-            && let Err(e) = r.block_entity_part(&kind, box_draw::BoxDraw)
+            && let Err(e) = crate::glue::drawing_part(r, &kind, || box_draw::BoxDraw)
         {
             crate::create_log!("[create] the packagers' drawing part was refused: {e:?}");
         }
         if let Some(kind) = super::kinetics::kind()
-            && let Err(e) = r.block_entity_part(&kind, frog_draw::FrogDraw)
+            && let Err(e) = crate::glue::drawing_part(r, &kind, || frog_draw::FrogDraw)
         {
             crate::create_log!("[create] the frogport's drawing part was refused: {e:?}");
         }
         let frogport = r.item_key("create:package_frogport");
         r.item_part(frogport, FrogportItem);
         if let Some(kind) = super::kinetics::kind()
-            && let Err(e) = r.block_entity_part(&kind, ConveyorDraw)
+            && let Err(e) = crate::glue::drawing_part(r, &kind, || ConveyorDraw)
         {
             crate::create_log!("[create] the chain conveyor's drawing part was refused: {e:?}");
         }
@@ -2330,7 +2330,7 @@ fn conveyor_model(
             .flatten();
         let model = cached.or_else(|| {
             let id = mod_api::Identifier::parse(file).ok()?;
-            let m = host.render_assets().model(&id).ok()?;
+            let m = crate::glue::models::standalone(host, &id)?;
             CONVEYOR_MODEL_REFS.with_borrow_mut(|c| c.insert(file, m));
             Some(m)
         });
@@ -2530,7 +2530,45 @@ impl BlockEntityPart for ConveyorDraw {
         host: &dyn ClientHost,
         event: &mut mod_api::BlockEntitySubmitEvent<'_>,
     ) {
-        let event = &mut crate::glue::Submit::of(event);
+        crate::glue::Renders::submit(self, host, &mut crate::glue::Submit::of(event));
+    }
+
+    fn block_entity_render_bounding_box(
+        &self,
+        _host: &dyn ClientHost,
+        event: &mut BlockEntityRenderBoundingBoxEvent<'_>,
+    ) {
+        if event.block != "create:chain_conveyor" {
+            return;
+        }
+        let pos = event.pos;
+        SHOWN.with_borrow(|shown| {
+            let Some(s) = shown.get(&pos) else {
+                return;
+            };
+            let b = &mut *event.bounds;
+            for (d, _) in &s.drawn {
+                // A package on a chain glides on until the next message: reach its whole way.
+                let reach = if d.looping { 2.0 } else { 34.0 };
+                for i in 0..3 {
+                    let at = d.at[i] - pos[i] as f32;
+                    let (lo, hi) = if d.looping {
+                        (-reach, 1.0 + reach)
+                    } else if d.velocity[i] >= 0.0 {
+                        (at - 1.0, at + 1.0 + d.velocity[i].abs().min(1.0) * reach)
+                    } else {
+                        (at - 1.0 - d.velocity[i].abs().min(1.0) * reach, at + 1.0)
+                    };
+                    b[i] = b[i].min(lo);
+                    b[i + 3] = b[i + 3].max(hi);
+                }
+            }
+        });
+    }
+}
+
+impl crate::glue::Renders for ConveyorDraw {
+    fn submit(&self, host: &dyn mod_api::ClientHost, event: &mut crate::glue::Submit<'_>) {
         if event.block != "create:chain_conveyor" {
             return;
         }
@@ -2577,39 +2615,6 @@ impl BlockEntityPart for ConveyorDraw {
                 }
                 draw.item(stack, ItemDisplayContext::None, None, d.id as i32);
                 draw.pop();
-            }
-        });
-    }
-
-    fn block_entity_render_bounding_box(
-        &self,
-        _host: &dyn ClientHost,
-        event: &mut BlockEntityRenderBoundingBoxEvent<'_>,
-    ) {
-        if event.block != "create:chain_conveyor" {
-            return;
-        }
-        let pos = event.pos;
-        SHOWN.with_borrow(|shown| {
-            let Some(s) = shown.get(&pos) else {
-                return;
-            };
-            let b = &mut *event.bounds;
-            for (d, _) in &s.drawn {
-                // A package on a chain glides on until the next message: reach its whole way.
-                let reach = if d.looping { 2.0 } else { 34.0 };
-                for i in 0..3 {
-                    let at = d.at[i] - pos[i] as f32;
-                    let (lo, hi) = if d.looping {
-                        (-reach, 1.0 + reach)
-                    } else if d.velocity[i] >= 0.0 {
-                        (at - 1.0, at + 1.0 + d.velocity[i].abs().min(1.0) * reach)
-                    } else {
-                        (at - 1.0 - d.velocity[i].abs().min(1.0) * reach, at + 1.0)
-                    };
-                    b[i] = b[i].min(lo);
-                    b[i + 3] = b[i + 3].max(hi);
-                }
             }
         });
     }

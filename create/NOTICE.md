@@ -39,16 +39,17 @@ refer to model IDs verified against the same tree, not copies of the models. Sou
 
 A few helpers of Catnip, Create's utility library in its Ponder project, are translated (`VecHelper.rotate`,
 `LerpedFloat`'s `Chaser.EXP`, `AngleHelper.getShortestAngleDiff`). Its placement indicator texture is committed
-unchanged as `create/assets/create/textures/gui/placement_indicator.png` (from
-`common/src/main/resources/assets/ponder/textures/gui/placement_indicator.png` at commit
-`c3e5a41380203e1dd1e2431c494ec491a51965a5`). Source: <https://github.com/Creators-of-Create/Ponder>, branch
+unchanged as `create/assets/create/textures/gui/placement_indicator.png`, and Ponder's interface sheets as
+`create/assets/create/textures/gui/ponder/{logo,widgets}.png` (from `placement_indicator.png`, `logo.png` and
+`widgets.png` in `common/src/main/resources/assets/ponder/textures/gui/` at commit
+`c3e5a41380203e1dd1e2431c494ec491a51965a5`). Ponder's English interface texts are in `create/src/glue/ponder/screen.rs`. Source: <https://github.com/Creators-of-Create/Ponder>, branch
 `mc1.21.1/dev`, file `LICENSE`: "MIT License, Copyright (c) 2022 The Create Team", with the permission notice above.
 
 ## leanwrldd/Create-Horizon (MIT)
 
 Ponder is adapted from leanwrldd's port of Create (<https://github.com/leanwrldd/Create-Horizon>, commit `a48bbc9`): the
 storyboard translator (`tools/ponder-storyboards/translate.py`), its output
-(`create/src/engine/src/ponder/storyboards.json`, instructions and language keys taken from Create's MIT Java), and parts
+(`create/src/engine/src/ponder/storyboards.rs`, instructions and language keys taken from Create's MIT Java), and parts
 of the scene player and screens (`create/src/engine/src/ponder/`, `create/src/glue/ponder/`). "MIT License, Copyright (c)
 The Create Team / The Creators of Create (the gameplay rules this ports), Copyright (c) 2026 leanwrldd", with the
 permission notice above. Create's Ponder schematics and captions are its assets (below): the mod reads them from the

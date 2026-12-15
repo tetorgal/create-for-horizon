@@ -456,7 +456,7 @@ pub fn animating(pos: [i32; 3], nbt: &Compound) -> bool {
 
 fn model(host: &dyn ClientHost, id: &str) -> Option<mod_api::ModelRef> {
     let id = mod_api::Identifier::parse(id).ok()?;
-    host.render_assets().model(&id).ok()
+    crate::glue::models::standalone(host, &id)
 }
 
 /// `StationRenderer.renderSafe` for the station at `pos` with data `nbt`.

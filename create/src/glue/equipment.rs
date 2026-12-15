@@ -1244,7 +1244,7 @@ fn wear_extendo(host: &mut dyn ServerHost, player: PlayerRef) {
 
 /// The backtanks' drawing on Create's block entity type, registered once kinetics made it.
 pub(crate) fn register_cogs(r: &mut dyn Registrar, kind: &mod_api::BlockEntityTypeKey) {
-    if let Err(e) = r.block_entity_part(kind, BacktankCogs) {
+    if let Err(e) = crate::glue::drawing_part(r, kind, || BacktankCogs) {
         crate::create_log!("[create] the backtanks' block entity part was refused: {e:?}");
     }
 }
@@ -1264,7 +1264,12 @@ impl mod_api::BlockEntityPart for BacktankCogs {
         host: &dyn mod_api::ClientHost,
         event: &mut mod_api::BlockEntitySubmitEvent<'_>,
     ) {
-        let event = &mut crate::glue::Submit::of(event);
+        crate::glue::Renders::submit(self, host, &mut crate::glue::Submit::of(event));
+    }
+}
+
+impl crate::glue::Renders for BacktankCogs {
+    fn submit(&self, host: &dyn mod_api::ClientHost, event: &mut crate::glue::Submit<'_>) {
         let Some(id) = states::id(event.state) else {
             return;
         };

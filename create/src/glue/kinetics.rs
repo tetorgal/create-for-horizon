@@ -81,10 +81,10 @@ impl Subsystem for Kinetics {
             .map(|b| format!("create:{}", b.name()))
             .collect();
         let names: Vec<&str> = blocks.iter().map(String::as_str).collect();
-        let kind = r.block_entity_type(TYPE).blocks(&names).build();
+        let kind = crate::glue::block_entity_type(r, TYPE, &names);
         let _ = KIND.set(kind);
         super::entity_data::attach(r, &kind);
-        if let Err(e) = r.block_entity_part(&kind, KineticEntity) {
+        if let Err(e) = crate::glue::drawing_part(r, &kind, || KineticEntity) {
             crate::create_log!("[create] the kinetic block entity's part was refused: {e:?}");
         }
         super::transmission::register(r);
@@ -1025,7 +1025,12 @@ impl BlockEntityPart for KineticEntity {
         host: &dyn ClientHost,
         event: &mut mod_api::BlockEntitySubmitEvent<'_>,
     ) {
-        let event = &mut crate::glue::Submit::of(event);
+        crate::glue::Renders::submit(self, host, &mut crate::glue::Submit::of(event));
+    }
+}
+
+impl crate::glue::Renders for KineticEntity {
+    fn submit(&self, host: &dyn mod_api::ClientHost, event: &mut crate::glue::Submit<'_>) {
         let Some(id) = states::id(event.state) else {
             return;
         };

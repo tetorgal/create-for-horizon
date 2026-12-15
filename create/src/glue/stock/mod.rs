@@ -538,7 +538,7 @@ impl Subsystem for Stock {
         r.item_part(key, package_filter::PackageFilterPart);
         shop::register(r);
         if let Some(kind) = super::kinetics::kind()
-            && let Err(e) = r.block_entity_part(&kind, gauge_client::GaugeDraw)
+            && let Err(e) = crate::glue::drawing_part(r, &kind, || gauge_client::GaugeDraw)
         {
             crate::create_log!("[create] the factory gauge's drawing part was refused: {e:?}");
         }

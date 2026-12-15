@@ -131,7 +131,7 @@ pub fn models_baked(host: &dyn ClientHost) {
     let found = MODELS.map(|id| {
         Identifier::parse(id)
             .ok()
-            .and_then(|i| host.render_assets().model(&i).ok())
+            .and_then(|i| crate::glue::models::standalone(host, &i))
     });
     CLIENT.with_borrow_mut(|c| {
         c.2 = match found {

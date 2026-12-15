@@ -86,7 +86,7 @@ impl Subsystem for Display {
         clipboard::register(r, cx);
         link_item::register(r);
         if let Some(kind) = super::kinetics::kind()
-            && let Err(e) = r.block_entity_part(&kind, bulb::BulbDraw)
+            && let Err(e) = crate::glue::drawing_part(r, &kind, || bulb::BulbDraw)
         {
             crate::create_log!("[create] the display link's bulb part was refused: {e:?}");
         }

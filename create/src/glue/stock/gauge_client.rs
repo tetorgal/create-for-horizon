@@ -601,7 +601,7 @@ fn model(host: &dyn ClientHost, file: &'static str, fresh: bool) -> Option<mod_a
         return Some(m);
     }
     let id = mod_api::Identifier::parse(file).ok()?;
-    let m = host.render_assets().model(&id).ok()?;
+    let m = crate::glue::models::standalone(host, &id)?;
     CLIENT.with_borrow_mut(|c| c.models.insert(file, m));
     Some(m)
 }
@@ -888,7 +888,12 @@ impl BlockEntityPart for GaugeDraw {
         host: &dyn ClientHost,
         event: &mut mod_api::BlockEntitySubmitEvent<'_>,
     ) {
-        let event = &mut crate::glue::Submit::of(event);
+        crate::glue::Renders::submit(self, host, &mut crate::glue::Submit::of(event));
+    }
+}
+
+impl crate::glue::Renders for GaugeDraw {
+    fn submit(&self, host: &dyn mod_api::ClientHost, event: &mut crate::glue::Submit<'_>) {
         if event.block != "create:factory_gauge" {
             return;
         }

@@ -607,8 +607,12 @@ impl Subsystem for Entities {
             crate::create_log!("[create] no kinetic block entity type: logistics has no renderer");
             return;
         };
-        r.block_entity_capability_before_game(&ITEMS, &kind, crate::glue::compat::be_offer(handlers::offer));
-        if let Err(e) = r.block_entity_part(&kind, client::LogisticsEntity) {
+        r.block_entity_capability_before_game(
+            &ITEMS,
+            &kind,
+            crate::glue::compat::be_offer(handlers::offer),
+        );
+        if let Err(e) = crate::glue::drawing_part(r, &kind, || client::LogisticsEntity) {
             crate::create_log!("[create] the logistics block entity part was refused: {e:?}");
         }
     }

@@ -229,13 +229,14 @@ impl Subsystem for Copycats {
             let item = r.item_key(&format!("create:{}", block.name()));
             r.item_part(item, parts::CopycatItem);
         }
-        let kind = r
-            .block_entity_type(TYPE)
-            .blocks(&["create:copycat_panel", "create:copycat_step"])
-            .build();
+        let kind = crate::glue::block_entity_type(
+            r,
+            TYPE,
+            &["create:copycat_panel", "create:copycat_step"],
+        );
         let _ = KIND.set(kind);
         super::entity_data::attach(r, &kind);
-        if let Err(e) = r.block_entity_part(&kind, parts::CopycatEntity) {
+        if let Err(e) = crate::glue::drawing_part(r, &kind, || parts::CopycatEntity) {
             crate::create_log!("[create] the copycat block entity's part was refused: {e:?}");
         }
     }

@@ -486,6 +486,10 @@ impl Scene {
         &self.palette
     }
 
+    pub fn captions(&self) -> &[Caption] {
+        &self.captions
+    }
+
     /// What the schematic saved in the block entity at `pos`.
     pub fn saved(&self, pos: Pos) -> Option<&Nbt> {
         self.data.get(&pos)

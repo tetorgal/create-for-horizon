@@ -78,10 +78,10 @@ impl Subsystem for Drawing {
             );
             return;
         };
-        if let Err(e) = r.block_entity_part(&kind, StructurePart) {
+        if let Err(e) = crate::glue::drawing_part(r, &kind, || StructurePart) {
             crate::create_log!("[create] the contraption drawing part was refused: {e:?}");
         }
-        if let Err(e) = r.block_entity_part(&kind, actor_draw::PlacedActors) {
+        if let Err(e) = crate::glue::drawing_part(r, &kind, || actor_draw::PlacedActors) {
             crate::create_log!("[create] the actors' drawing part was refused: {e:?}");
         }
     }
@@ -978,7 +978,7 @@ fn draw_blocks(
 /// chest, an ender chest, a shulker box), as `renderBlockEntities` draws it riding: its item's
 /// model as authored (the same special renderer), turned to the block's facing as
 /// `ChestRenderer` turns it (`-facing.toYRot()` about its middle), closed.
-fn draw_entity_block(
+pub(crate) fn draw_entity_block(
     host: &dyn ClientHost,
     draw: &mut dyn BlockEntityDrawContext,
     block: BlockKey,
@@ -1064,7 +1064,7 @@ fn draw_carried(
         anchor[2] + b.at[2] as i32,
     ];
     let name = format!("create:{}", block.name());
-    let mut inner = Unkept(draw, false);
+    let mut inner = Unkept::new(draw);
     let mut event = crate::glue::Submit {
         pos,
         block: &name,
@@ -1084,50 +1084,85 @@ const CARRIED_UP: i32 = 1 << 20;
 /// part a block entity turns (`spin`) is drawn at its phase, still: the structure's own turn is
 /// the draw's spin, which a spin inside it would replace (and a riding block entity's kinetic
 /// parts stand still, as its speed is not carried).
-struct Unkept<'a>(&'a mut dyn BlockEntityDrawContext, bool);
+pub(crate) struct Unkept<'a> {
+    draw: &'a mut dyn BlockEntityDrawContext,
+    turned: bool,
+    /// A screen scene's clock in ticks, in place of the game's: turning parts are drawn where it
+    /// has turned them to.
+    scene: Option<(&'a dyn ClientHost, f64)>,
+}
+
+impl<'a> Unkept<'a> {
+    fn new(draw: &'a mut dyn BlockEntityDrawContext) -> Self {
+        Unkept {
+            draw,
+            turned: false,
+            scene: None,
+        }
+    }
+
+    /// For a scene on a screen, at `clock` ticks.
+    pub(crate) fn in_scene(
+        draw: &'a mut dyn BlockEntityDrawContext,
+        host: &'a dyn ClientHost,
+        clock: f64,
+    ) -> Self {
+        Unkept {
+            draw,
+            turned: false,
+            scene: Some((host, clock)),
+        }
+    }
+
+    fn clock(&self) -> Option<f64> {
+        self.scene.map(|(_, clock)| clock)
+    }
+}
 
 impl Drop for Unkept<'_> {
     fn drop(&mut self) {
-        if self.1 {
-            self.0.pop();
+        if self.turned {
+            self.draw.pop();
         }
     }
 }
 
 impl BlockEntityDrawContext for Unkept<'_> {
     fn push(&mut self) {
-        self.0.push();
+        self.draw.push();
     }
     fn pop(&mut self) {
-        self.0.pop();
+        self.draw.pop();
     }
     fn translate(&mut self, by: [f32; 3]) {
-        self.0.translate(by);
+        self.draw.translate(by);
     }
     fn rotate_about(&mut self, axis: [f32; 3], degrees: f32, pivot: [f32; 3]) {
-        self.0.rotate_about(axis, degrees, pivot);
+        self.draw.rotate_about(axis, degrees, pivot);
     }
     fn scale(&mut self, by: [f32; 3]) {
-        self.0.scale(by);
+        self.draw.scale(by);
     }
     fn keep(&mut self) {}
     fn partial(&self) -> f32 {
-        self.0.partial()
+        self.clock()
+            .map_or_else(|| self.draw.partial(), |t| t.rem_euclid(1.0) as f32)
     }
     fn game_time(&self) -> i64 {
-        self.0.game_time()
+        self.clock()
+            .map_or_else(|| self.draw.game_time(), |t| t.floor() as i64)
     }
     fn animation_time(&self) -> f64 {
-        self.0.animation_time()
+        self.clock().unwrap_or_else(|| self.draw.animation_time())
     }
     fn light(&self) -> u32 {
-        self.0.light()
+        self.draw.light()
     }
     fn set_light(&mut self, light: u32) {
-        self.0.set_light(light);
+        self.draw.set_light(light);
     }
     fn quad(&mut self, sprite: &str, corners: [[f32; 3]; 4], uv: [f32; 4], tint: u32) -> bool {
-        self.0.quad(sprite, corners, uv, tint)
+        self.draw.quad(sprite, corners, uv, tint)
     }
     fn cube(
         &mut self,
@@ -1136,10 +1171,10 @@ impl BlockEntityDrawContext for Unkept<'_> {
         faces: [Option<mod_api::CubeFace<'_>>; 6],
         tint: u32,
     ) -> bool {
-        self.0.cube(from, to, faces, tint)
+        self.draw.cube(from, to, faces, tint)
     }
     fn block(&mut self, block: BlockKey, properties: &[(&str, &str)]) -> bool {
-        self.0.block(block, properties)
+        self.draw.block(block, properties)
     }
     fn item(
         &mut self,
@@ -1148,31 +1183,50 @@ impl BlockEntityDrawContext for Unkept<'_> {
         owner_yaw: Option<f32>,
         seed: i32,
     ) -> bool {
-        self.0.item(stack, display, owner_yaw, seed)
+        self.draw.item(stack, display, owner_yaw, seed)
     }
-    fn spin(&mut self, axis: [f32; 3], pivot: [f32; 3], _degrees_per_tick: f32, phase: f32) {
-        if self.1 {
-            self.0.pop();
+    fn spin(&mut self, axis: [f32; 3], pivot: [f32; 3], degrees_per_tick: f32, phase: f32) {
+        if self.turned {
+            self.draw.pop();
         }
-        self.0.push();
-        self.0.rotate_about(axis, phase, pivot);
-        self.1 = true;
+        self.draw.push();
+        let turned = f64::from(degrees_per_tick) * self.clock().unwrap_or(0.0);
+        let degrees = (turned + f64::from(phase)).rem_euclid(360.0);
+        self.draw.rotate_about(axis, degrees as f32, pivot);
+        self.turned = true;
     }
     fn still(&mut self) {
-        if self.1 {
-            self.0.pop();
-            self.1 = false;
+        if self.turned {
+            self.draw.pop();
+            self.turned = false;
         }
     }
     fn model(&mut self, model: mod_api::ModelRef, tint: u32) -> Result<(), mod_api::ModelError> {
-        self.0.model(model, tint)
+        self.draw.model(model, tint)
     }
     fn terrain_model(
         &mut self,
         model: mod_api::ModelRef,
         options: mod_api::TerrainModelOptions<'_>,
     ) -> Result<(), mod_api::TerrainModelError> {
-        self.0.terrain_model(model, options)
+        // A screen's scene samples the terrain's materials from the wrong places of their
+        // sprites: there a model is drawn in the block entities' own.
+        let Some((host, _)) = self.scene else {
+            return self.draw.terrain_model(model, options);
+        };
+        match options
+            .uv_shift
+            .and_then(|_| crate::glue::models::of(host, model))
+        {
+            Some(elements) => {
+                crate::glue::models::shifted(self, &elements, options.tint, options.uv_shift);
+                Ok(())
+            }
+            None => self
+                .draw
+                .model(model, 0xFF00_0000 | options.tint)
+                .map_err(mod_api::TerrainModelError::Model),
+        }
     }
     fn text(
         &mut self,
@@ -1182,13 +1236,13 @@ impl BlockEntityDrawContext for Unkept<'_> {
         glowing: bool,
         outline: Option<u32>,
     ) -> Result<f32, mod_api::TextFormError> {
-        self.0.text(text, at, color, glowing, outline)
+        self.draw.text(text, at, color, glowing, outline)
     }
     fn text_width(&self, text: &mod_api::Text) -> Result<f32, mod_api::TextFormError> {
-        self.0.text_width(text)
+        self.draw.text_width(text)
     }
     fn model_part(&mut self, part: &mod_api::ModelPart, sprite: &str, tint: u32) -> bool {
-        self.0.model_part(part, sprite, tint)
+        self.draw.model_part(part, sprite, tint)
     }
     fn fluid_box(
         &mut self,
@@ -1196,14 +1250,14 @@ impl BlockEntityDrawContext for Unkept<'_> {
         bounds: [f32; 6],
         options: mod_api::FluidBoxOptions,
     ) -> Result<(), mod_api::FluidBoxError> {
-        self.0.fluid_box(stack, bounds, options)
+        self.draw.fluid_box(stack, bounds, options)
     }
 }
 
 /// Blocks whose model is the whole block, drawn by its block entity in the world
 /// (`RenderShape.ENTITYBLOCK_ANIMATED`): shafts, cogs, cranks and valve handles, the gantry
 /// shaft, crushing wheels, flywheels, large water wheels, turntables, belts and copycats.
-fn whole_model(block: create_engine::Block) -> bool {
+pub(crate) fn whole_model(block: create_engine::Block) -> bool {
     use create_engine::Block as B;
     create_engine::dye::is_valve_handle(block)
         || matches!(
@@ -2236,30 +2290,7 @@ impl BlockEntityPart for StructurePart {
         host: &dyn ClientHost,
         event: &mut mod_api::BlockEntitySubmitEvent<'_>,
     ) {
-        let event = &mut crate::glue::Submit::of(event);
-        let top = match event.block {
-            "create:mechanical_bearing"
-            | "create:windmill_bearing"
-            | "create:clockwork_bearing" => states::id(event.state).and_then(|id| {
-                super::super::client_table(host, |table| {
-                    let (block, info) = table.get(id)?;
-                    Some((block, client::bearing_top(block, info.facing?)?))
-                })
-                .flatten()
-            }),
-            _ => None,
-        };
-        let Some(Tag::Compound(structure)) = super::super::kinetics::synced(&event.entity.nbt, KEY)
-        else {
-            draw_bearing_top(event.draw, top);
-            if SHOWN.with_borrow_mut(|s| s.remove(&event.pos).is_some()) {
-                actor_draw::client_forget(event.pos);
-            } else {
-                draw_resting(host, event);
-            }
-            return;
-        };
-        submit(host, event, structure, top);
+        crate::glue::Renders::submit(self, host, &mut crate::glue::Submit::of(event));
     }
 
     /// A structure is drawn wherever it moves to: never culled.
@@ -2298,6 +2329,34 @@ impl BlockEntityPart for StructurePart {
         ) {
             event.distance = event.distance.max(VIEW_DISTANCE);
         }
+    }
+}
+
+impl crate::glue::Renders for StructurePart {
+    fn submit(&self, host: &dyn mod_api::ClientHost, event: &mut crate::glue::Submit<'_>) {
+        let top = match event.block {
+            "create:mechanical_bearing"
+            | "create:windmill_bearing"
+            | "create:clockwork_bearing" => states::id(event.state).and_then(|id| {
+                super::super::client_table(host, |table| {
+                    let (block, info) = table.get(id)?;
+                    Some((block, client::bearing_top(block, info.facing?)?))
+                })
+                .flatten()
+            }),
+            _ => None,
+        };
+        let Some(Tag::Compound(structure)) = super::super::kinetics::synced(&event.entity.nbt, KEY)
+        else {
+            draw_bearing_top(event.draw, top);
+            if SHOWN.with_borrow_mut(|s| s.remove(&event.pos).is_some()) {
+                actor_draw::client_forget(event.pos);
+            } else {
+                draw_resting(host, event);
+            }
+            return;
+        };
+        submit(host, event, structure, top);
     }
 }
 

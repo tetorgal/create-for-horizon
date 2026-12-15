@@ -52,7 +52,7 @@ impl Subsystem for Trains {
         let Some(kind) = kinetics::kind() else {
             return;
         };
-        if let Err(e) = r.block_entity_part(&kind, tracks::TrackEntity) {
+        if let Err(e) = crate::glue::drawing_part(r, &kind, || tracks::TrackEntity) {
             crate::create_log!("[create] the track block entity's part was refused: {e:?}");
         }
     }

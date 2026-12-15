@@ -10,4 +10,5 @@
 pub mod catalog;
 pub mod json;
 pub mod scene;
+mod storyboards;
 pub mod timeline;

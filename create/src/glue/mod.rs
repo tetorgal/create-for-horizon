@@ -27,6 +27,7 @@ pub mod owned;
 pub mod packages;
 pub mod persist;
 pub mod pipelines;
+pub mod ponder;
 pub mod processing;
 pub mod redstone;
 pub mod schematics;
@@ -107,6 +108,7 @@ pub(crate) fn item_name_message(
 /// controls before the value boxes; a left click to decor before the items; a placement to the
 /// equipment before the items; the kinetic world hears of a block change before the others.
 pub static SUBSYSTEMS: &[&dyn Subsystem] = &[
+    &ponder::Screens,
     &equipment::Equipment,
     &items::potato::PotatoCannon,
     &kinetics::Kinetics,
@@ -141,6 +143,7 @@ pub static SUBSYSTEMS: &[&dyn Subsystem] = &[
     &items::Items,
     &redstone::Comparators,
     &advancements::Owners,
+    &ponder::Ponder,
 ];
 
 thread_local! {
@@ -170,6 +173,67 @@ impl<'a> Submit<'a> {
             entity: event.entity,
             draw: &mut *event.draw,
         }
+    }
+}
+
+/// What a block entity's Part draws in the world (`block_entity_submit`), callable for a block
+/// entity the glue draws itself.
+pub trait Renders {
+    fn submit(&self, host: &dyn ClientHost, event: &mut Submit<'_>);
+}
+
+type Drawing = (mod_api::BlockEntityTypeKey, Box<dyn Renders + Send + Sync>);
+
+/// The parts that draw, each with its block entity type, in the order they are attached.
+static DRAWINGS: std::sync::RwLock<Vec<Drawing>> = std::sync::RwLock::new(Vec::new());
+
+/// `block_entity_part` for a part that draws, kept for [`submit_all`].
+pub fn drawing_part<P: mod_api::BlockEntityPart + Renders>(
+    r: &mut dyn mod_api::Registrar,
+    kind: &mod_api::BlockEntityTypeKey,
+    part: fn() -> P,
+) -> Result<(), mod_api::BlockEntityPartError> {
+    r.block_entity_part(kind, part())?;
+    if let Ok(mut all) = DRAWINGS.write() {
+        all.push((*kind, Box::new(part())));
+    }
+    Ok(())
+}
+
+/// The mod's block entity types by their blocks: the host names only the game's own.
+static TYPES: std::sync::RwLock<Vec<(String, mod_api::BlockEntityTypeKey)>> =
+    std::sync::RwLock::new(Vec::new());
+
+/// Registers the block entity type `id` on `blocks`.
+pub fn block_entity_type(
+    r: &mut dyn mod_api::Registrar,
+    id: &str,
+    blocks: &[&str],
+) -> mod_api::BlockEntityTypeKey {
+    let kind = r.block_entity_type(id).blocks(blocks).build();
+    if let Ok(mut all) = TYPES.write() {
+        all.extend(blocks.iter().map(|b| ((*b).to_owned(), kind)));
+    }
+    kind
+}
+
+/// The type of the block entity `block` has, where it is the mod's.
+pub fn block_entity_type_of(block: &str) -> Option<mod_api::BlockEntityTypeKey> {
+    let all = TYPES.read().ok()?;
+    all.iter().find(|(b, _)| b == block).map(|(_, kind)| *kind)
+}
+
+/// Draws a block entity of type `kind` with every part the world would.
+pub fn submit_all(
+    host: &dyn ClientHost,
+    kind: mod_api::BlockEntityTypeKey,
+    event: &mut Submit<'_>,
+) {
+    let Ok(all) = DRAWINGS.read() else {
+        return;
+    };
+    for (_, part) in all.iter().filter(|(k, _)| *k == kind) {
+        part.submit(host, event);
     }
 }
 

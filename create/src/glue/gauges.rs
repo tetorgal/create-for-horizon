@@ -60,7 +60,7 @@ impl Subsystem for Gauges {
         let Some(kind) = kinetics::kind() else {
             return;
         };
-        if let Err(e) = r.block_entity_part(&kind, Animated) {
+        if let Err(e) = crate::glue::drawing_part(r, &kind, || Animated) {
             crate::create_log!("[create] the gauges' block entity part was refused: {e:?}");
         }
     }
@@ -297,7 +297,12 @@ impl BlockEntityPart for Animated {
         host: &dyn ClientHost,
         event: &mut mod_api::BlockEntitySubmitEvent<'_>,
     ) {
-        let event = &mut crate::glue::Submit::of(event);
+        crate::glue::Renders::submit(self, host, &mut crate::glue::Submit::of(event));
+    }
+}
+
+impl crate::glue::Renders for Animated {
+    fn submit(&self, host: &dyn mod_api::ClientHost, event: &mut crate::glue::Submit<'_>) {
         let Some((block, info)) = client_block(host, event.state) else {
             return;
         };

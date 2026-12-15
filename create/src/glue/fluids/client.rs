@@ -5,6 +5,7 @@
 use super::super::kinetics::{self, axis_vector, dir_name, speeds_of};
 use super::super::states;
 use super::{HOSE, shown_tank};
+use crate::glue::Renders as _;
 use create_engine::Block;
 use create_engine::fluids::{Pointer, pointer_offset, valve_pipe_axis};
 use create_engine::hose::Piece;
@@ -23,7 +24,7 @@ pub(super) fn register(r: &mut dyn Registrar) {
     let Some(kind) = kinetics::kind() else {
         return;
     };
-    if let Err(e) = r.block_entity_part(&kind, FluidEntity) {
+    if let Err(e) = crate::glue::drawing_part(r, &kind, || FluidEntity) {
         crate::create_log!("[create] the fluids' block entity part was refused: {e:?}");
     }
     super::engine::register_client(r);
@@ -245,11 +246,11 @@ impl BlockEntityPart for FluidEntity {
         host: &dyn mod_api::ClientHost,
         event: &mut mod_api::BlockEntitySubmitEvent<'_>,
     ) {
-        self.submit(host, &mut crate::glue::Submit::of(event));
+        crate::glue::Renders::submit(self, host, &mut crate::glue::Submit::of(event));
     }
 }
 
-impl FluidEntity {
+impl crate::glue::Renders for FluidEntity {
     fn submit(&self, host: &dyn mod_api::ClientHost, event: &mut crate::glue::Submit<'_>) {
         let Some((block, info)) = client_block(host, event.state) else {
             return;

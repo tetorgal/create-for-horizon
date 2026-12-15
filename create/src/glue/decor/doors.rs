@@ -67,9 +67,9 @@ pub(super) fn register(r: &mut dyn Registrar) {
         .collect();
     let _ = KEYS.set(keys);
     let blocks: Vec<&str> = DOORS.iter().map(|(d, _)| *d).collect();
-    let kind = r.block_entity_type(TYPE).blocks(&blocks).build();
+    let kind = crate::glue::block_entity_type(r, TYPE, &blocks);
     super::super::entity_data::attach(r, &kind);
-    if let Err(e) = r.block_entity_part(&kind, DoorEntity) {
+    if let Err(e) = crate::glue::drawing_part(r, &kind, || DoorEntity) {
         crate::create_log!("[create] the sliding door block entity's part was refused: {e:?}");
     }
 }
@@ -102,7 +102,12 @@ impl BlockEntityPart for DoorEntity {
         host: &dyn ClientHost,
         event: &mut mod_api::BlockEntitySubmitEvent<'_>,
     ) {
-        let event = &mut crate::glue::Submit::of(event);
+        crate::glue::Renders::submit(self, host, &mut crate::glue::Submit::of(event));
+    }
+}
+
+impl crate::glue::Renders for DoorEntity {
+    fn submit(&self, host: &dyn mod_api::ClientHost, event: &mut crate::glue::Submit<'_>) {
         let facts = host.block_states();
         let prop = |k: &str| {
             event

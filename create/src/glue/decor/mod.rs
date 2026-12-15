@@ -359,7 +359,7 @@ impl Subsystem for Decor {
         hatch::register(r);
         // `ClipboardBlockEntity` and `CreativeCrateBlockEntity`: only their saved fields.
         for id in ["create:clipboard", "create:creative_crate"] {
-            let kind = r.block_entity_type(id).blocks(&[id]).build();
+            let kind = crate::glue::block_entity_type(r, id, &[id]);
             super::entity_data::attach(r, &kind);
         }
         doors::register(r);
@@ -368,17 +368,17 @@ impl Subsystem for Decor {
         scaffolding::register(r);
         ladders::register(r);
         if let Some(kind) = super::kinetics::kind()
-            && let Err(e) = r.block_entity_part(&kind, bell::BellDraw)
+            && let Err(e) = crate::glue::drawing_part(r, &kind, || bell::BellDraw)
         {
             crate::create_log!("[create] the desk bell's drawing part was refused: {e:?}");
         }
         // On the cloths' own block entity type (`stock::shop`), beside the shop's drawing.
         let cloth_kind = r.block_entity_type_key(crate::glue::stock::shop::TYPE);
-        if let Err(e) = r.block_entity_part(&cloth_kind, cloth::ClothDraw) {
+        if let Err(e) = crate::glue::drawing_part(r, &cloth_kind, || cloth::ClothDraw) {
             crate::create_log!("[create] the table cloths' drawing part was refused: {e:?}");
         }
         if let Some(kind) = super::kinetics::kind()
-            && let Err(e) = r.block_entity_part(&kind, bells::BellDraw)
+            && let Err(e) = crate::glue::drawing_part(r, &kind, || bells::BellDraw)
         {
             crate::create_log!("[create] the bells' drawing part was refused: {e:?}");
         }

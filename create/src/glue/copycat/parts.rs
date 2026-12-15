@@ -8,6 +8,7 @@ use super::super::world::level_index;
 use super::{
     MATERIAL, SPECIAL, body, center, copycat_block, set_material, shape_of, shown, with, with_prop,
 };
+use crate::glue::Renders as _;
 use crate::glue::names::Named as _;
 use crate::glue::owned::OwnedEquipment as _;
 use create_engine::Block;
@@ -479,11 +480,11 @@ impl BlockEntityPart for CopycatEntity {
         host: &dyn mod_api::ClientHost,
         event: &mut mod_api::BlockEntitySubmitEvent<'_>,
     ) {
-        self.submit(host, &mut crate::glue::Submit::of(event));
+        crate::glue::Renders::submit(self, host, &mut crate::glue::Submit::of(event));
     }
 }
 
-impl CopycatEntity {
+impl crate::glue::Renders for CopycatEntity {
     fn submit(&self, host: &dyn mod_api::ClientHost, event: &mut crate::glue::Submit<'_>) {
         let Some(shape) = shape_of(host, event.state) else {
             return;

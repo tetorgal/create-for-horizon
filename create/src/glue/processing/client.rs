@@ -14,6 +14,7 @@
 
 use super::basin as basin_glue;
 use super::stacks;
+use crate::glue::Renders as _;
 use crate::glue::kinetics::{self, dir_name};
 use crate::glue::states;
 use create_engine::client::{self as parts, Model};
@@ -69,7 +70,7 @@ static PARTIAL_KEYS: OnceLock<[BlockKey; 6]> = OnceLock::new();
 pub fn register(r: &mut dyn Registrar) {
     let _ = PARTIAL_KEYS.set(PARTIALS.map(|name| r.block_key(name)));
     let kind = r.block_entity_type_key(kinetics::TYPE);
-    if let Err(e) = r.block_entity_part(&kind, MachineDraw) {
+    if let Err(e) = crate::glue::drawing_part(r, &kind, || MachineDraw) {
         crate::create_log!("[create] the machines' drawing part was refused: {e:?}");
     }
 }
@@ -443,11 +444,11 @@ impl BlockEntityPart for MachineDraw {
         host: &dyn mod_api::ClientHost,
         event: &mut mod_api::BlockEntitySubmitEvent<'_>,
     ) {
-        self.submit(host, &mut crate::glue::Submit::of(event));
+        crate::glue::Renders::submit(self, host, &mut crate::glue::Submit::of(event));
     }
 }
 
-impl MachineDraw {
+impl crate::glue::Renders for MachineDraw {
     fn submit(&self, host: &dyn mod_api::ClientHost, event: &mut crate::glue::Submit<'_>) {
         let Some(id) = states::id(event.state) else {
             return;

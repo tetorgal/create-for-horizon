@@ -34,10 +34,14 @@ pub fn register(r: &mut dyn Registrar) {
         .map(|b| format!("create:{}", b.name()))
         .collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    let kind = r.block_entity_type(TOOLBOX_TYPE).blocks(&names).build();
-    r.block_entity_capability_before_game(&mod_api::ITEMS, &kind, crate::glue::compat::be_offer(super::toolbelt::provide_items));
+    let kind = crate::glue::block_entity_type(r, TOOLBOX_TYPE, &names);
+    r.block_entity_capability_before_game(
+        &mod_api::ITEMS,
+        &kind,
+        crate::glue::compat::be_offer(super::toolbelt::provide_items),
+    );
     super::super::entity_data::attach(r, &kind);
-    if let Err(e) = r.block_entity_part(&kind, ToolboxDraw) {
+    if let Err(e) = crate::glue::drawing_part(r, &kind, || ToolboxDraw) {
         crate::create_log!("[create] the toolboxes' drawing part was refused: {e:?}");
     }
 }
@@ -72,7 +76,12 @@ impl mod_api::BlockEntityPart for ToolboxDraw {
         host: &dyn mod_api::ClientHost,
         event: &mut mod_api::BlockEntitySubmitEvent<'_>,
     ) {
-        let event = &mut crate::glue::Submit::of(event);
+        crate::glue::Renders::submit(self, host, &mut crate::glue::Submit::of(event));
+    }
+}
+
+impl crate::glue::Renders for ToolboxDraw {
+    fn submit(&self, host: &dyn mod_api::ClientHost, event: &mut crate::glue::Submit<'_>) {
         let Some(text) = host.block_state_string(event.state) else {
             return;
         };

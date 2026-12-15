@@ -10,6 +10,7 @@ use super::{
     BRACKET, block_of, bracketed, creative, girders, give, player_dimension, prop, sneaking,
     use_one, with,
 };
+use crate::glue::Renders as _;
 use crate::glue::names::Named as _;
 use create_engine::Block;
 use create_engine::decor::{self, BracketKind};
@@ -33,7 +34,7 @@ pub(super) fn register(r: &mut dyn Registrar) {
         r.block_part(states::key(block), Bracketed);
     }
     if let Some(kind) = kinetics::kind()
-        && let Err(e) = r.block_entity_part(&kind, BracketEntity)
+        && let Err(e) = crate::glue::drawing_part(r, &kind, || BracketEntity)
     {
         crate::create_log!("[create] the bracket drawing part was refused: {e:?}");
     }
@@ -203,11 +204,11 @@ impl BlockEntityPart for BracketEntity {
         host: &dyn mod_api::ClientHost,
         event: &mut mod_api::BlockEntitySubmitEvent<'_>,
     ) {
-        self.submit(host, &mut crate::glue::Submit::of(event));
+        crate::glue::Renders::submit(self, host, &mut crate::glue::Submit::of(event));
     }
 }
 
-impl BracketEntity {
+impl crate::glue::Renders for BracketEntity {
     fn submit(&self, _host: &dyn mod_api::ClientHost, event: &mut crate::glue::Submit<'_>) {
         let Some(Tag::String(text)) = event.entity.nbt.get(&BRACKET.into()) else {
             return;

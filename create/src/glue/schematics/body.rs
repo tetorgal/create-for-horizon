@@ -98,20 +98,16 @@ fn write_named(tag: &Tag) -> Option<Vec<u8>> {
 /// A structure file under `schematics/` (`NbtIo.read` of the gzip stream), once per load.
 pub fn read_structure(host: &dyn Host, rel: &str) -> Option<Nbt> {
     let bytes = files(host).read(&path(rel)?).ok()?;
-    let raw = match gzip::decode(&bytes, MAX_BYTES) {
-        Ok(raw) => raw,
-        Err(e) => {
-            crate::create_log!("[create] Failed to read schematic {rel}: {e:?}");
-            return None;
-        }
-    };
-    match read_named(&raw) {
-        Some(t) => Some(to_engine(&t)),
-        None => {
-            crate::create_log!("[create] Failed to read schematic {rel}: not NBT");
-            None
-        }
-    }
+    structure_nbt(&bytes)
+        .inspect_err(|e| crate::create_log!("[create] Failed to read schematic {rel}: {e}"))
+        .ok()
+}
+
+/// A structure file's bytes (`NbtIo.readCompressed`).
+pub(crate) fn structure_nbt(bytes: &[u8]) -> Result<Nbt, String> {
+    let raw = gzip::decode(bytes, MAX_BYTES).map_err(|e| format!("{e:?}"))?;
+    let tag = read_named(&raw).ok_or("not NBT")?;
+    Ok(to_engine(&tag))
 }
 
 /// `NbtIo.writeCompressed` to a file under `schematics/` (its folders made, an old file

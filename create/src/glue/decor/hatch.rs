@@ -16,12 +16,9 @@ pub const TYPE: &str = "create:item_hatch";
 pub(super) const FILTER: &str = "Filter";
 
 pub(super) fn register(r: &mut dyn Registrar) {
-    let kind = r
-        .block_entity_type(TYPE)
-        .blocks(&["create:item_hatch"])
-        .build();
+    let kind = crate::glue::block_entity_type(r, TYPE, &["create:item_hatch"]);
     super::super::entity_data::attach(r, &kind);
-    if let Err(e) = r.block_entity_part(&kind, HatchEntity) {
+    if let Err(e) = crate::glue::drawing_part(r, &kind, || HatchEntity) {
         crate::create_log!("[create] the item hatch block entity's part was refused: {e:?}");
     }
 }
@@ -50,7 +47,12 @@ impl BlockEntityPart for HatchEntity {
         host: &dyn ClientHost,
         event: &mut mod_api::BlockEntitySubmitEvent<'_>,
     ) {
-        let event = &mut crate::glue::Submit::of(event);
+        crate::glue::Renders::submit(self, host, &mut crate::glue::Submit::of(event));
+    }
+}
+
+impl crate::glue::Renders for HatchEntity {
+    fn submit(&self, host: &dyn mod_api::ClientHost, event: &mut crate::glue::Submit<'_>) {
         let Some(Tag::Compound(item)) = event.entity.nbt.get(&FILTER.into()) else {
             return;
         };

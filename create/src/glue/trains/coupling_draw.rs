@@ -71,7 +71,7 @@ pub fn models_baked(host: &dyn ClientHost) {
     let found = MODELS.map(|id| {
         Identifier::parse(id)
             .ok()
-            .and_then(|i| host.render_assets().model(&i).ok())
+            .and_then(|i| crate::glue::models::standalone(host, &i))
     });
     let models = match found {
         [Some(a), Some(r), Some(c)] => Some([a, r, c]),

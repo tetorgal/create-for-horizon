@@ -60,7 +60,12 @@ impl mod_api::BlockEntityPart for LecternDraw {
         host: &dyn ClientHost,
         event: &mut mod_api::BlockEntitySubmitEvent<'_>,
     ) {
-        let event = &mut crate::glue::Submit::of(event);
+        crate::glue::Renders::submit(self, host, &mut crate::glue::Submit::of(event));
+    }
+}
+
+impl crate::glue::Renders for LecternDraw {
+    fn submit(&self, host: &dyn mod_api::ClientHost, event: &mut crate::glue::Submit<'_>) {
         let Some(id) = super::super::states::id(event.state) else {
             return;
         };
@@ -158,10 +163,7 @@ fn model(host: &dyn ClientHost, id: &'static str) -> Option<mod_api::ModelRef> {
     if let Some(m) = MODELS.with_borrow(|m| m.get(id).copied()) {
         return Some(m);
     }
-    let m = host
-        .render_assets()
-        .model(&mod_api::Identifier::parse(id).ok()?)
-        .ok()?;
+    let m = crate::glue::models::standalone(host, &mod_api::Identifier::parse(id).ok()?)?;
     MODELS.with_borrow_mut(|c| c.insert(id, m));
     Some(m)
 }
@@ -213,7 +215,7 @@ impl Subsystem for Controller {
         let _ = CONTROLLER_KEY.set(item);
         match super::super::kinetics::kind() {
             Some(kind) => {
-                if let Err(e) = r.block_entity_part(&kind, LecternDraw) {
+                if let Err(e) = crate::glue::drawing_part(r, &kind, || LecternDraw) {
                     crate::create_log!("[create] lectern controller drawing refused: {e:?}");
                 }
             }

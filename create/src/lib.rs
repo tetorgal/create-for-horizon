@@ -667,11 +667,35 @@ impl Hooks for Create {
 
     fn item_tooltip(&self, host: &dyn ClientHost, event: &mut mod_api::ItemTooltipEvent<'_>) {
         glue::items::item_tooltip(host, event);
+        glue::ponder::item_tooltip(host, event);
+    }
+
+    fn render_tooltip_pre(
+        &self,
+        _host: &dyn ClientHost,
+        event: &mut mod_api::RenderTooltipPreEvent<'_>,
+    ) -> Flow {
+        // The tooltip of the slot Ponder covers; Ponder's own have no item.
+        if event.stack.is_some() && glue::ponder::open() {
+            return Flow::Cancel;
+        }
+        Flow::Continue
+    }
+
+    fn screen_exclusion_areas(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut mod_api::ScreenExclusionAreasEvent<'_>,
+    ) {
+        glue::ponder::exclusion_areas(host, event);
     }
 
     fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
         for s in SUBSYSTEMS {
             s.screen_render_post(host, event);
+            if glue::ponder::open() {
+                break;
+            }
         }
     }
 

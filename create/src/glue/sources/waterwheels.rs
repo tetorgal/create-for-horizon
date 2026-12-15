@@ -46,7 +46,7 @@ pub(super) fn register(r: &mut dyn Registrar) {
     let Some(kind) = kinetics::kind() else {
         return;
     };
-    if let Err(e) = r.block_entity_part(&kind, Drawn) {
+    if let Err(e) = crate::glue::drawing_part(r, &kind, || Drawn) {
         crate::create_log!("[create] the water wheels' block entity part was refused: {e:?}");
     }
 }
@@ -270,7 +270,12 @@ impl BlockEntityPart for Drawn {
         host: &dyn ClientHost,
         event: &mut mod_api::BlockEntitySubmitEvent<'_>,
     ) {
-        let event = &mut crate::glue::Submit::of(event);
+        crate::glue::Renders::submit(self, host, &mut crate::glue::Submit::of(event));
+    }
+}
+
+impl crate::glue::Renders for Drawn {
+    fn submit(&self, host: &dyn mod_api::ClientHost, event: &mut crate::glue::Submit<'_>) {
         let Some(id) = states::id(event.state) else {
             return;
         };

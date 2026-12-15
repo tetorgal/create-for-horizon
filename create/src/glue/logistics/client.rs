@@ -7,6 +7,7 @@
 use super::super::states;
 use super::BELT_COLOR;
 use super::items::stack_of;
+use crate::glue::Renders as _;
 use crate::glue::names::Named as _;
 use create_engine::Block;
 use create_engine::arm;
@@ -82,8 +83,6 @@ struct Client {
     ejectors: HashMap<[i32; 3], ClientEjector>,
     /// The speeds the kinetic block entities last drew with, for the ticks.
     speeds: HashMap<[i32; 3], f32>,
-    /// Client ticks so far (`AnimationTickHolder.ticks`): belts scroll their texture by them.
-    ticks: u64,
     /// The belt partials' models, resolved when first drawn (and again once stale).
     models: HashMap<&'static str, mod_api::ModelRef>,
     /// Belt segments drawn dyed, by position: what a click with water predicts.
@@ -1026,7 +1025,6 @@ impl belt::Surroundings for ClientSide<'_> {
 
 /// Each client tick: belts with items move them on (`BeltInventory.tick` on the client).
 pub fn tick_client_belts(host: &mut dyn ClientHost) {
-    CLIENT.with_borrow_mut(|c| c.ticks += 1);
     let busy: Vec<[i32; 3]> = CLIENT.with_borrow(|c| {
         c.belts
             .iter()
@@ -1205,7 +1203,7 @@ impl BlockEntityPart for LogisticsEntity {
         host: &dyn mod_api::ClientHost,
         event: &mut mod_api::BlockEntitySubmitEvent<'_>,
     ) {
-        self.submit(host, &mut crate::glue::Submit::of(event));
+        crate::glue::Renders::submit(self, host, &mut crate::glue::Submit::of(event));
     }
 
     /// A belt's controller draws all its items: it is in view while any of the belt is. An arm
@@ -1244,7 +1242,7 @@ impl BlockEntityPart for LogisticsEntity {
     }
 }
 
-impl LogisticsEntity {
+impl crate::glue::Renders for LogisticsEntity {
     fn submit(&self, host: &dyn mod_api::ClientHost, event: &mut crate::glue::Submit<'_>) {
         let Some((block, info)) = table_info(host, event.state) else {
             return;
@@ -1327,7 +1325,7 @@ fn draw_segment(
     speeds: [f32; 2],
     color: Option<&str>,
 ) {
-    let tick = CLIENT.with_borrow(|c| c.ticks) as f64 + f64::from(draw.partial());
+    let tick = draw.animation_time();
     for d in parts::draws(block, info, pos, speeds) {
         match d.model {
             Model::Belt(seg, bottom) => {
@@ -1450,7 +1448,7 @@ fn belt_model(host: &dyn ClientHost, file: &'static str, fresh: bool) -> Option<
         return Some(m);
     }
     let id = mod_api::Identifier::parse(file).ok()?;
-    let m = host.render_assets().model(&id).ok()?;
+    let m = crate::glue::models::standalone(host, &id)?;
     CLIENT.with_borrow_mut(|c| c.models.insert(file, m));
     Some(m)
 }

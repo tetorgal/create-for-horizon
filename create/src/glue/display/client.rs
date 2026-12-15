@@ -20,7 +20,7 @@ pub(super) fn register(r: &mut dyn Registrar) {
     let Some(kind) = kinetics::kind() else {
         return;
     };
-    if let Err(e) = r.block_entity_part(&kind, DisplayEntity) {
+    if let Err(e) = crate::glue::drawing_part(r, &kind, || DisplayEntity) {
         crate::create_log!("[create] the display block entity's part was refused: {e:?}");
     }
 }
@@ -296,7 +296,30 @@ impl BlockEntityPart for DisplayEntity {
         host: &dyn ClientHost,
         event: &mut mod_api::BlockEntitySubmitEvent<'_>,
     ) {
-        let event = &mut crate::glue::Submit::of(event);
+        crate::glue::Renders::submit(self, host, &mut crate::glue::Submit::of(event));
+    }
+
+    /// A controller draws across its whole board: `xSize` along it and `ySize` down.
+    fn block_entity_render_bounding_box(
+        &self,
+        _host: &dyn ClientHost,
+        event: &mut BlockEntityRenderBoundingBoxEvent<'_>,
+    ) {
+        let size = DISPLAYS.with_borrow(|d| d.boards.get(&event.pos).map(|b| (b.x_size, b.y_size)));
+        if let Some((x, y)) = size {
+            let (x, y) = (x as f32, y as f32);
+            let b = &mut *event.bounds;
+            b[0] -= x;
+            b[2] -= x;
+            b[3] += x;
+            b[5] += x;
+            b[1] -= y;
+        }
+    }
+}
+
+impl crate::glue::Renders for DisplayEntity {
+    fn submit(&self, host: &dyn mod_api::ClientHost, event: &mut crate::glue::Submit<'_>) {
         let Some(id) = states::id(event.state) else {
             return;
         };
@@ -324,24 +347,6 @@ impl BlockEntityPart for DisplayEntity {
             {
                 draw_board(host, event.draw, pos, facing);
             }
-        }
-    }
-
-    /// A controller draws across its whole board: `xSize` along it and `ySize` down.
-    fn block_entity_render_bounding_box(
-        &self,
-        _host: &dyn ClientHost,
-        event: &mut BlockEntityRenderBoundingBoxEvent<'_>,
-    ) {
-        let size = DISPLAYS.with_borrow(|d| d.boards.get(&event.pos).map(|b| (b.x_size, b.y_size)));
-        if let Some((x, y)) = size {
-            let (x, y) = (x as f32, y as f32);
-            let b = &mut *event.bounds;
-            b[0] -= x;
-            b[2] -= x;
-            b[3] += x;
-            b[5] += x;
-            b[1] -= y;
         }
     }
 }

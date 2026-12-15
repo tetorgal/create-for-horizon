@@ -522,7 +522,7 @@ pub(super) fn models_baked(host: &dyn ClientHost) {
     for id in MODELS {
         let model = Identifier::parse(id)
             .ok()
-            .and_then(|i| host.render_assets().model(&i).ok());
+            .and_then(|i| crate::glue::models::standalone(host, &i));
         match model {
             Some(m) => {
                 found.insert(id, m);

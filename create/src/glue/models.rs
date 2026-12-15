@@ -9,7 +9,7 @@
 
 use super::pipelines::{Pose, face_corners};
 use mod_api::serde_json::{Map, Value};
-use mod_api::{BlockEntityDrawContext, ClientHost, Identifier, PackType};
+use mod_api::{BlockEntityDrawContext, ClientHost, Identifier, ModelRef, PackType, TerrainUvShift};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -57,7 +57,22 @@ pub struct Model {
 
 thread_local! {
     /// The models read since the last resource load, by id (None: unreadable).
-    static MODELS: RefCell<HashMap<&'static str, Option<Rc<Model>>>> = RefCell::new(HashMap::new());
+    static MODELS: RefCell<HashMap<String, Option<Rc<Model>>>> = RefCell::new(HashMap::new());
+    /// The standalone models looked up so far, by their handles.
+    static IDS: RefCell<HashMap<ModelRef, String>> = RefCell::new(HashMap::new());
+}
+
+/// The standalone model `id` (`standalone_models`), its id kept for [`of`].
+pub fn standalone(host: &dyn ClientHost, id: &Identifier) -> Option<ModelRef> {
+    let model = host.render_assets().model(id).ok()?;
+    IDS.with_borrow_mut(|ids| ids.insert(model, id.to_string()));
+    Some(model)
+}
+
+/// The elements of a model [`standalone`] gave.
+pub fn of(host: &dyn ClientHost, model: ModelRef) -> Option<Rc<Model>> {
+    let id = IDS.with_borrow(|ids| ids.get(&model).cloned())?;
+    get(host, &id)
 }
 
 /// The resources changed or the client left its world: read the models again when next drawn.
@@ -66,7 +81,7 @@ pub fn forget() {
 }
 
 /// The model `id` (`create:block/diodes/indicator`) as the client's resources give it.
-pub fn get(host: &dyn ClientHost, id: &'static str) -> Option<Rc<Model>> {
+pub fn get(host: &dyn ClientHost, id: &str) -> Option<Rc<Model>> {
     if let Some(m) = MODELS.with_borrow(|m| m.get(id).cloned()) {
         return m;
     }
@@ -83,7 +98,7 @@ pub fn get(host: &dyn ClientHost, id: &'static str) -> Option<Rc<Model>> {
     if model.is_none() {
         crate::create_log!("[create] model {id} could not be read from the resources");
     }
-    MODELS.with_borrow_mut(|m| m.insert(id, model.clone()));
+    MODELS.with_borrow_mut(|m| m.insert(id.to_owned(), model.clone()));
     model
 }
 
@@ -184,6 +199,16 @@ pub fn load(id: &str, read: impl Fn(&str) -> Option<Map<String, Value>>) -> Opti
 /// Draws `model`'s faces under `draw`'s pose, shaded and lit as a block entity's quads are,
 /// times the 0xRRGGBB `tint`, each face's uv turned by its `rotation` as a baked face's is.
 pub fn cubes(draw: &mut dyn BlockEntityDrawContext, model: &Model, tint: u32) {
+    shifted(draw, model, tint, None);
+}
+
+/// [`cubes`], the faces of one sprite drawn with another as `shift` says.
+pub fn shifted(
+    draw: &mut dyn BlockEntityDrawContext,
+    model: &Model,
+    tint: u32,
+    shift: Option<TerrainUvShift<'_>>,
+) {
     for e in &model.elements {
         if let Some((axis, angle, origin)) = e.rotation {
             draw.push();
@@ -196,7 +221,12 @@ pub fn cubes(draw: &mut dyn BlockEntityDrawContext, model: &Model, tint: u32) {
             // where the face's rotation starts the rectangle.
             let turn = (f.rotation / 90) as usize;
             let turned = std::array::from_fn(|i| corners[(i + 4 - turn) % 4]);
-            draw.quad(&f.sprite, turned, f.uv, tint);
+            let (mut sprite, mut uv) = (f.sprite.as_str(), f.uv);
+            if let Some(s) = shift.filter(|s| s.source_sprite == sprite) {
+                sprite = s.target_sprite;
+                uv = std::array::from_fn(|i| uv[i] * s.scale[i % 2] + s.offset[i % 2] * 16.0);
+            }
+            draw.quad(sprite, turned, uv, tint);
         }
         if e.rotation.is_some() {
             draw.pop();

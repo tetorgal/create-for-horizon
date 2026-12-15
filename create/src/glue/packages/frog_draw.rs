@@ -379,7 +379,7 @@ fn model(draw: &mut dyn BlockEntityDrawContext, host: &dyn ClientHost, file: &'s
             .flatten();
         let m = cached.or_else(|| {
             let id = mod_api::Identifier::parse(file).ok()?;
-            let m = host.render_assets().model(&id).ok()?;
+            let m = crate::glue::models::standalone(host, &id)?;
             MODEL_REFS.with_borrow_mut(|c| c.insert(file, m));
             Some(m)
         });
@@ -416,7 +416,12 @@ impl BlockEntityPart for FrogDraw {
         host: &dyn ClientHost,
         event: &mut mod_api::BlockEntitySubmitEvent<'_>,
     ) {
-        let event = &mut crate::glue::Submit::of(event);
+        crate::glue::Renders::submit(self, host, &mut crate::glue::Submit::of(event));
+    }
+}
+
+impl crate::glue::Renders for FrogDraw {
+    fn submit(&self, host: &dyn mod_api::ClientHost, event: &mut crate::glue::Submit<'_>) {
         if event.block != "create:package_frogport" {
             return;
         }

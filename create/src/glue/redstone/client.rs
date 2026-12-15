@@ -28,7 +28,7 @@ pub(super) fn register(r: &mut dyn Registrar) {
     let Some(kind) = kinetics::kind() else {
         return;
     };
-    if let Err(e) = r.block_entity_part(&kind, RedstoneEntity) {
+    if let Err(e) = crate::glue::drawing_part(r, &kind, || RedstoneEntity) {
         crate::create_log!("[create] the redstone block entity's part was refused: {e:?}");
     }
 }
@@ -335,7 +335,12 @@ impl BlockEntityPart for RedstoneEntity {
         host: &dyn ClientHost,
         event: &mut mod_api::BlockEntitySubmitEvent<'_>,
     ) {
-        let event = &mut crate::glue::Submit::of(event);
+        crate::glue::Renders::submit(self, host, &mut crate::glue::Submit::of(event));
+    }
+}
+
+impl crate::glue::Renders for RedstoneEntity {
+    fn submit(&self, host: &dyn mod_api::ClientHost, event: &mut crate::glue::Submit<'_>) {
         let Some(id) = states::id(event.state) else {
             return;
         };

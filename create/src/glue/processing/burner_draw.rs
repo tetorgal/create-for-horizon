@@ -42,7 +42,7 @@ thread_local! {
 pub fn models_baked(host: &mut dyn ClientHost) {
     let model = mod_api::Identifier::parse(FLAME_MODEL)
         .ok()
-        .and_then(|id| host.render_assets().model(&id).ok());
+        .and_then(|id| crate::glue::models::standalone(host, &id));
     if model.is_none() {
         crate::create_log!("[create] the blaze burner's flame model did not resolve");
     }

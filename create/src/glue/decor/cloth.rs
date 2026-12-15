@@ -81,10 +81,15 @@ impl BlockPart for ClothDraw {}
 impl BlockEntityPart for ClothDraw {
     fn block_entity_submit(
         &self,
-        _host: &dyn ClientHost,
+        host: &dyn ClientHost,
         event: &mut mod_api::BlockEntitySubmitEvent<'_>,
     ) {
-        let event = &mut crate::glue::Submit::of(event);
+        crate::glue::Renders::submit(self, host, &mut crate::glue::Submit::of(event));
+    }
+}
+
+impl crate::glue::Renders for ClothDraw {
+    fn submit(&self, _host: &dyn mod_api::ClientHost, event: &mut crate::glue::Submit<'_>) {
         let Some(kind) = event
             .block
             .strip_prefix("create:")

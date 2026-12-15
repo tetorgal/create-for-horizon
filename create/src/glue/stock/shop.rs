@@ -1304,7 +1304,12 @@ impl BlockEntityPart for ClothEntity {
         host: &dyn ClientHost,
         event: &mut mod_api::BlockEntitySubmitEvent<'_>,
     ) {
-        let event = &mut crate::glue::Submit::of(event);
+        crate::glue::Renders::submit(self, host, &mut crate::glue::Submit::of(event));
+    }
+}
+
+impl crate::glue::Renders for ClothEntity {
+    fn submit(&self, host: &dyn mod_api::ClientHost, event: &mut crate::glue::Submit<'_>) {
         let Some(Tag::Compound(c)) = event.entity.nbt.get(&DATA.into()) else {
             return;
         };
@@ -1418,9 +1423,9 @@ pub(super) fn register(r: &mut dyn mod_api::Registrar) {
         .map(|b| format!("create:{}", b.name()))
         .collect();
     let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-    let kind = r.block_entity_type(TYPE).blocks(&refs).build();
+    let kind = crate::glue::block_entity_type(r, TYPE, &refs);
     super::super::entity_data::attach(r, &kind);
-    if let Err(e) = r.block_entity_part(&kind, ClothEntity) {
+    if let Err(e) = crate::glue::drawing_part(r, &kind, || ClothEntity) {
         crate::create_log!("[create] the table cloth block entity's part was refused: {e:?}");
     }
     for n in &names {

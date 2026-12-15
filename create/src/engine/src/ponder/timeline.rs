@@ -37,6 +37,32 @@ impl Playback {
     }
 }
 
+/// How far the Ponder key has been held over an item, 0 to 1 (`PonderTooltipHandler`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Hold(f32);
+
+impl Hold {
+    /// A client tick over the item, the key `down` or not: true when the hold is done.
+    pub fn tick(&mut self, down: bool) -> bool {
+        if !down {
+            self.0 = (self.0 - 0.05).max(0.0);
+            return false;
+        }
+        if self.0 >= 1.0 {
+            self.0 = 0.0;
+            return true;
+        }
+        self.0 = (self.0 + self.0.max(0.25) * 0.25).min(1.0);
+        false
+    }
+
+    /// `makeProgressBar`: how many of `total` bars are lit; none while the key was not held.
+    pub fn bars(self, total: usize) -> Option<usize> {
+        let lit = (self.0 * 8.0 / 7.0).min(1.0) * total as f32;
+        (self.0 > 0.0).then_some(lit as usize)
+    }
+}
+
 /// The pixels the bar's fill and markers are drawn over: its inside.
 fn inner(width: f32) -> f32 {
     (width - 2.0).max(1.0)
@@ -80,6 +106,21 @@ mod tests {
         p.set(20.0, 50.0, true);
         assert_eq!(p.tick(51.0, 100.0, plain), 40.0);
         assert_eq!(p.tick(500.0, 100.0, plain), 100.0);
+    }
+
+    #[test]
+    fn the_key_is_held_half_a_second() {
+        let mut hold = Hold::default();
+        assert_eq!(hold.bars(20), None);
+        let ticks = (1..40).find(|_| hold.tick(true)).unwrap();
+        assert_eq!(ticks, 12);
+        hold.tick(true);
+        hold.tick(true);
+        assert!(hold.bars(20).unwrap() > 0);
+        for _ in 0..3 {
+            assert!(!hold.tick(false));
+        }
+        assert_eq!(hold.bars(20), None);
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //! its data (`Item`), and its renderer (`PlacardRenderer`) draws it on the placard's face.
 
 use super::dir_named;
+use crate::glue::Renders as _;
 use create_engine::decor;
 use create_engine::kinetics::Dir;
 use mod_api::{
@@ -17,12 +18,9 @@ pub const TYPE: &str = "create:placard";
 pub(super) const ITEM: &str = "Item";
 
 pub(super) fn register(r: &mut dyn Registrar) {
-    let kind = r
-        .block_entity_type(TYPE)
-        .blocks(&["create:placard"])
-        .build();
+    let kind = crate::glue::block_entity_type(r, TYPE, &["create:placard"]);
     super::super::entity_data::attach(r, &kind);
-    if let Err(e) = r.block_entity_part(&kind, PlacardEntity) {
+    if let Err(e) = crate::glue::drawing_part(r, &kind, || PlacardEntity) {
         crate::create_log!("[create] the placard block entity's part was refused: {e:?}");
     }
 }
@@ -49,11 +47,11 @@ impl BlockEntityPart for PlacardEntity {
         host: &dyn mod_api::ClientHost,
         event: &mut mod_api::BlockEntitySubmitEvent<'_>,
     ) {
-        self.submit(host, &mut crate::glue::Submit::of(event));
+        crate::glue::Renders::submit(self, host, &mut crate::glue::Submit::of(event));
     }
 }
 
-impl PlacardEntity {
+impl crate::glue::Renders for PlacardEntity {
     fn submit(&self, host: &dyn mod_api::ClientHost, event: &mut crate::glue::Submit<'_>) {
         let Some(Tag::Compound(item)) = event.entity.nbt.get(&ITEM.into()) else {
             return;

@@ -10,8 +10,10 @@ fn create() -> PathBuf {
 }
 
 fn storyboards() -> Value {
-    let file = create().join("src/engine/src/ponder/storyboards.json");
-    serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
+    let file = create().join("src/engine/src/ponder/storyboards.rs");
+    let text = std::fs::read_to_string(file).unwrap();
+    let json = text.split_once("r#\"").unwrap().1.rsplit_once("\"#").unwrap().0;
+    serde_json::from_str(json).unwrap()
 }
 
 fn texts(v: &Value) -> impl Iterator<Item = &str> {

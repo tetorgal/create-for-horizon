@@ -67,7 +67,7 @@ mod press;
 pub mod recipes;
 pub(crate) mod saw;
 mod spoutput;
-mod stacks;
+pub(crate) mod stacks;
 pub(crate) use stacks::item_tagged;
 pub(crate) mod toolbelt;
 

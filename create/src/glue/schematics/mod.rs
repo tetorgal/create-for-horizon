@@ -359,14 +359,13 @@ impl Subsystem for Schematics {
 
     fn register(&self, r: &mut dyn Registrar, _cx: &RegistrationContext) {
         tools::register(r);
-        let cannon = r
-            .block_entity_type("create:schematicannon")
-            .blocks(&["create:schematicannon"])
-            .build();
-        let table = r
-            .block_entity_type("create:schematic_table")
-            .blocks(&["create:schematic_table"])
-            .build();
+        let cannon =
+            crate::glue::block_entity_type(r, "create:schematicannon", &["create:schematicannon"]);
+        let table = crate::glue::block_entity_type(
+            r,
+            "create:schematic_table",
+            &["create:schematic_table"],
+        );
         super::entity_data::attach(r, &cannon);
         super::entity_data::attach(r, &table);
         let _ = KINDS.set((cannon, table));
@@ -392,7 +391,7 @@ impl Subsystem for Schematics {
             if let Err(e) = r.block_entity_part(&kind, SchematicMenus) {
                 crate::create_log!("[create] the schematic menus' part was refused: {e:?}");
             }
-            if let Err(e) = r.block_entity_part(&kind, SchematicEntity) {
+            if let Err(e) = crate::glue::drawing_part(r, &kind, || SchematicEntity) {
                 crate::create_log!(
                     "[create] the schematic block entities' part was refused: {e:?}"
                 );
@@ -1505,35 +1504,10 @@ impl BlockEntityPart for SchematicEntity {
 
     fn block_entity_submit(
         &self,
-        _host: &dyn ClientHost,
+        host: &dyn ClientHost,
         event: &mut mod_api::BlockEntitySubmitEvent<'_>,
     ) {
-        let event = &mut crate::glue::Submit::of(event);
-        if event.block != "create:schematicannon" {
-            return;
-        }
-        let Some(&(connector, pipe)) = BARREL.get() else {
-            return;
-        };
-        let a = ints(event.entity.nbt.get(&AIM.into()));
-        let (target, default_yaw) = match a.as_slice() {
-            [has, x, y, z, yaw] => (
-                (*has != 0).then_some([*x, *y, *z]),
-                f32::from_bits(*yaw as u32),
-            ),
-            _ => (None, 0.0),
-        };
-        let (yaw, pitch) = cn::aim(event.pos, target, default_yaw);
-        let turn = (yaw + 90.0).rem_euclid(360.0);
-        let draw = &mut *event.draw;
-        let up = [("facing", "up")];
-        draw.push();
-        draw.rotate_about([0.0, 1.0, 0.0], turn, [0.5, 0.0, 0.5]);
-        draw.block(connector, &up);
-        draw.rotate_about([0.0, 0.0, 1.0], pitch, [0.5, 15.0 / 16.0, 0.5]);
-        draw.block(pipe, &up);
-        draw.pop();
-        draw.keep();
+        crate::glue::Renders::submit(self, host, &mut crate::glue::Submit::of(event));
     }
 
     /// `SchematicannonMenu.quickMoveStack` and `SchematicTableMenu`'s: from the player's
@@ -1584,6 +1558,36 @@ impl BlockEntityPart for SchematicEntity {
             let _ = event.stack.set_count(stack.count() - n);
         }
         Flow::Cancel
+    }
+}
+
+impl crate::glue::Renders for SchematicEntity {
+    fn submit(&self, _host: &dyn mod_api::ClientHost, event: &mut crate::glue::Submit<'_>) {
+        if event.block != "create:schematicannon" {
+            return;
+        }
+        let Some(&(connector, pipe)) = BARREL.get() else {
+            return;
+        };
+        let a = ints(event.entity.nbt.get(&AIM.into()));
+        let (target, default_yaw) = match a.as_slice() {
+            [has, x, y, z, yaw] => (
+                (*has != 0).then_some([*x, *y, *z]),
+                f32::from_bits(*yaw as u32),
+            ),
+            _ => (None, 0.0),
+        };
+        let (yaw, pitch) = cn::aim(event.pos, target, default_yaw);
+        let turn = (yaw + 90.0).rem_euclid(360.0);
+        let draw = &mut *event.draw;
+        let up = [("facing", "up")];
+        draw.push();
+        draw.rotate_about([0.0, 1.0, 0.0], turn, [0.5, 0.0, 0.5]);
+        draw.block(connector, &up);
+        draw.rotate_about([0.0, 0.0, 1.0], pitch, [0.5, 15.0 / 16.0, 0.5]);
+        draw.block(pipe, &up);
+        draw.pop();
+        draw.keep();
     }
 }
 

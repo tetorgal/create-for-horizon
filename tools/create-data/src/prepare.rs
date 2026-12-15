@@ -471,6 +471,7 @@ mod committed_assets {
                     || f.starts_with("create/models/block/") && f.ends_with(".json")
                     || generated_connections.get(&format!("assets/{f}")).is_some_and(|expected| std::fs::read(root.join(f)).is_ok_and(|bytes| unix_lines(&bytes) == *expected))
                     || matches!(f.as_str(), "create/textures/gui/placement_indicator.png"
+                        | "create/textures/gui/ponder/logo.png" | "create/textures/gui/ponder/widgets.png"
                         | "create/shaders/pipeline/textured.wgsl" | "minecraft/atlases/blocks.json"))
             })
             .collect();

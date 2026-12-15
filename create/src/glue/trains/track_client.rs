@@ -595,7 +595,7 @@ pub fn server_message(data: &[u8]) {
 
 fn model(host: &dyn ClientHost, id: &str) -> Option<mod_api::ModelRef> {
     let id = mod_api::Identifier::parse(id).ok()?;
-    host.render_assets().model(&id).ok()
+    crate::glue::models::standalone(host, &id)
 }
 
 /// `drawCurveSelection` (the segment's outline, black, or red while holding a track) and
