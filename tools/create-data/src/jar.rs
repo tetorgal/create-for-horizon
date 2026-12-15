@@ -150,6 +150,15 @@ pub fn fetch(pin: &Pinned) -> Result<PathBuf, String> {
     })
 }
 
+/// Create's jar, where it is at hand (`$CREATE_JAR`, else the `prepare` download cache).
+#[cfg(test)]
+pub fn at_hand() -> Option<PathBuf> {
+    std::env::var_os("CREATE_JAR")
+        .map(PathBuf::from)
+        .or_else(|| cache_dir().ok().map(|d| d.join(CREATE.file)))
+        .filter(|p| p.is_file())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

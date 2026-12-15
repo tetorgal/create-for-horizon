@@ -18,6 +18,8 @@ mod equipment;
 mod ghosts;
 mod jar;
 mod java;
+#[cfg(test)]
+mod ponder;
 mod prepare;
 mod registry;
 mod shapes;

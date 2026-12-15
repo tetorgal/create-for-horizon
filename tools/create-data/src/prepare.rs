@@ -492,23 +492,11 @@ mod committed_assets {
         }
     }
 
-    /// Create's jar, where it is at hand (`$CREATE_JAR`, else the `prepare` download cache).
-    fn create_jar() -> Option<PathBuf> {
-        std::env::var_os("CREATE_JAR")
-            .map(PathBuf::from)
-            .or_else(|| {
-                crate::jar::cache_dir()
-                    .ok()
-                    .map(|d| d.join(crate::jar::CREATE.file))
-            })
-            .filter(|p| p.is_file())
-    }
-
     /// The sliding doors' generated blockstates draw what Create's do in every `visible` state
     /// (the same model, turned the same), and have no case for a hidden one.
     #[test]
     fn sliding_door_states_match_create_s_visible_variants() {
-        let Some(jar) = create_jar() else {
+        let Some(jar) = crate::jar::at_hand() else {
             eprintln!("no Create jar at hand ($CREATE_JAR or the prepare cache): skipped");
             return;
         };
@@ -546,7 +534,7 @@ mod committed_assets {
 
     #[test]
     fn no_committed_file_is_one_of_create_s_assets() {
-        let jar = create_jar();
+        let jar = crate::jar::at_hand();
         let Some(jar) = jar else {
             eprintln!("no Create jar at hand ($CREATE_JAR or the prepare cache): skipped");
             return;
